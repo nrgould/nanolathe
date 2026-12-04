@@ -192,3 +192,52 @@ func TestOnlineSetupRows(t *testing.T) {
 		t.Fatalf("survival rows %d, want 4", got)
 	}
 }
+
+// A skirmish room's resources start every row, computers included, and its
+// unit limit reaches the request; zero keeps each default, Survival keeps
+// the default resources, and out-of-range values are refused.
+func TestOnlineMatchRequestRoomResourcesAndUnitLimit(t *testing.T) {
+	setup := onlineTestSetup(false, 0, 0)
+	setup.Computers = []OnlineComputer{{Side: 0, Color: 5}}
+	r := onlineTestRequest(t, setup)
+	for i, seat := range r.Seats {
+		if seat.Metal != SkirmishDefaultMetal || seat.Energy != SkirmishDefaultEnergy {
+			t.Fatalf("default row %d resources %d/%d", i, seat.Metal, seat.Energy)
+		}
+	}
+	setup.Resources, setup.UnitLimit = 5000, 250
+	for _, rules := range []string{"", StrictRuleSetName, CommunityRuleSetName} {
+		setup.Rules = rules
+		r = onlineTestRequest(t, setup)
+		resolveMatch(t, r)
+		if r.UnitLimit != 250 {
+			t.Fatalf("rules %q unit limit %d, want 250", rules, r.UnitLimit)
+		}
+	}
+	setup.Rules = ""
+	if len(r.Seats) != 3 {
+		t.Fatalf("%d rows, want 3", len(r.Seats))
+	}
+	for i, seat := range r.Seats {
+		if seat.Metal != 5000 || seat.Energy != 5000 {
+			t.Fatalf("row %d resources %d/%d, want 5000", i, seat.Metal, seat.Energy)
+		}
+	}
+	surv := onlineTestSetup(true, 0, 0)
+	surv.Resources = 5000
+	for i, seat := range onlineTestRequest(t, surv).Seats {
+		if seat.Role != MatchRoleSurvivalAttacker && seat.Metal != SkirmishDefaultMetal {
+			t.Fatalf("survival row %d metal %d, want the default", i, seat.Metal)
+		}
+	}
+	builder := SkirmishEntryOptions{}
+	for _, bad := range []OnlineMatchSetup{
+		func() OnlineMatchSetup { s := onlineTestSetup(false, 0, 0); s.Resources = 100; return s }(),
+		func() OnlineMatchSetup { s := onlineTestSetup(false, 0, 0); s.Resources = 20000; return s }(),
+		func() OnlineMatchSetup { s := onlineTestSetup(false, 0, 0); s.UnitLimit = 10; return s }(),
+	} {
+		if _, err := NewOnlineMatchRequest(bad, builder, matchTestRoom()); err == nil {
+			t.Fatalf("accepted resources %d, unit limit %d", bad.Resources, bad.UnitLimit)
+		}
+	}
+}
