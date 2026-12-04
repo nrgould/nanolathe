@@ -195,6 +195,9 @@ func (r *hostedRoom) run() {
 	var progress hostedProgress
 	var sealed [hostedMaxAhead + 1]time.Time // when each recent tick was sealed
 	var lastSeal time.Time
+	// speed is the room's game speed, 1..20 with 10 normal; only a version-9
+	// seat's request changes it (hosted_speed.go, DESIGN_MULTIPLAYER §4.4).
+	speed := uint8(HostedNormalSpeed)
 	seal := time.NewTimer(time.Hour)
 	seal.Stop()
 	defer seal.Stop()
@@ -426,7 +429,7 @@ func (r *hostedRoom) run() {
 	arm := func() {
 		low, _ := progress.slowest()
 		if started && !opening && progress.playing() > 0 && ready == nil && progress.terminal == 0 && tick-low < hostedMaxAhead {
-			seal.Reset(max(0, time.Until(lastSeal.Add(localTickInterval))))
+			seal.Reset(max(0, time.Until(lastSeal.Add(hostedTickInterval(speed)))))
 			ready = seal.C
 		}
 	}
@@ -539,7 +542,8 @@ func (r *hostedRoom) run() {
 			// does not accumulate into sealing below 30 Hz. A longer gap, such
 			// as a wait at the lead bound, restarts the phase without a burst.
 			now := time.Now()
-			if next := lastSeal.Add(localTickInterval); !lastSeal.IsZero() && now.Sub(next) < localTickInterval {
+			interval := hostedTickInterval(speed)
+			if next := lastSeal.Add(interval); !lastSeal.IsZero() && now.Sub(next) < interval {
 				lastSeal = next
 			} else {
 				lastSeal = now
@@ -888,6 +892,50 @@ func (r *hostedRoom) run() {
 					return
 				}
 				chat(p, recipients, text)
+			case hostedSpeedMessage:
+				if p.version < hostedSpeedVersion {
+					finish(unknownMessage, finishProtocol)
+					return
+				}
+				want, err := decodeHostedSpeedRequest(e.body)
+				if err != nil {
+					finish(err, finishProtocol)
+					return
+				}
+				// Only a playing seat in a running match changes speed, and
+				// only while every playing seat can follow the change: a seat
+				// that kept 30 Hz would fall behind the room's grants.
+				if !started || opening || !progress.active[p.slot] || progress.terminal != 0 || want == speed {
+					continue
+				}
+				p.speedRate.every = hostedSpeedInterval
+				if !p.speedRate.allow(time.Now()) {
+					continue
+				}
+				capable := true
+				every(func(q *hostedPeer) { capable = capable && q.version >= hostedSpeedVersion })
+				if !capable {
+					continue
+				}
+				speed = want
+				// The note goes ahead of the next grant on every seat's queue,
+				// so every client starts the new rate at the same tick.
+				body := encodeHostedSpeedNote(HostedSpeedNote{Seat: p.seat, Speed: speed})
+				every(func(q *hostedPeer) {
+					if err == nil {
+						err = enqueue(q, body, false)
+					}
+				})
+				if err != nil {
+					finish(err, finishDisconnected)
+					return
+				}
+				// Re-time the pending seal at the new rate.
+				if ready != nil {
+					seal.Stop()
+					ready = nil
+				}
+				arm()
 			default:
 				finish(unknownMessage, finishProtocol)
 				return

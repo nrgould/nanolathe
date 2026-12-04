@@ -245,10 +245,11 @@ func (b *battleSession) onlineNotice(message string) {
 	}
 }
 
-// pumpLocalMultiplayer is the host step's online pump: the granted ticks,
-// then, outside every tick, the chat lines received since the last frame
-// (drainOnlineChat).
+// pumpLocalMultiplayer is the host step's online pump: the room's speed
+// (drainOnlineSpeed), the granted ticks, then, outside every tick, the chat
+// lines received since the last frame (drainOnlineChat).
 func (b *battleSession) pumpLocalMultiplayer(cl *client.Client) {
+	b.drainOnlineSpeed()
 	b.pumpMultiplayerTicks(cl)
 	b.drainOnlineChat()
 }

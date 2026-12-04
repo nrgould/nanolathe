@@ -13,10 +13,23 @@ const (
 	// 26.7 and 40 ms apart, and a window updating at 20 Hz takes two steps at
 	// one instant. Lateness up to two normal intervals is that quantization,
 	// not a stall, so it is retained; at most three catch-up deadlines then
-	// fit in it.
+	// fit in it at normal speed, and proportionally more when the room runs
+	// faster (DESIGN_MULTIPLAYER §4.4).
 	playoutLateness   = 2 * playoutInterval
-	playoutBurstLimit = int(playoutLateness/playoutCatchupInterval) + 1
+	playoutBurstLimit = int(playoutLateness/playoutCatchupInterval) + 1 // at normal speed
+	// playoutNormalSpeed is retail's speed 10 on its 1..20 scale [01 §4.3].
+	playoutNormalSpeed = 10
 )
+
+// playoutIntervals are the normal and catch-up tick periods at speed: the
+// speed-10 periods scaled by 10/speed. A speed outside 1..20 is normal.
+func playoutIntervals(speed uint8) (normal, catchup time.Duration) {
+	if speed < 1 || speed > 20 {
+		speed = playoutNormalSpeed
+	}
+	return playoutInterval * playoutNormalSpeed / time.Duration(speed),
+		playoutCatchupInterval * playoutNormalSpeed / time.Duration(speed)
+}
 
 // playoutClock is used only by the host caller. Injecting now lets tests move
 // monotonic host time without waiting or putting a clock in the simulation.
@@ -26,6 +39,9 @@ type playoutClock struct {
 	running   bool
 	waiting   bool
 	waitSince time.Time
+	// speed is the room's game speed the grants are played at, 1..20; zero
+	// means normal. Only the host caller sets it, from the relay's note.
+	speed uint8
 }
 
 // due reports how many of depth received grants to run now. The window host
@@ -33,6 +49,8 @@ type playoutClock struct {
 // refreshes rather than on exact deadlines, so one call may owe several ticks.
 func (p *playoutClock) due(depth int) int {
 	now := p.now()
+	normal, catchup := playoutIntervals(p.speed)
+	burstLimit := int(playoutLateness/catchup) + 1
 	if !p.running {
 		// Keep one granted tick behind the first execution, at entry and
 		// after an underrun. While running, that reserve may absorb jitter.
@@ -46,7 +64,7 @@ func (p *playoutClock) due(depth int) int {
 			}
 			// A peer's terminal ACK stops further grants. A lone final grant
 			// must still run, so reserve refill may wait only two intervals.
-			if now.Sub(p.waitSince) < 2*playoutInterval {
+			if now.Sub(p.waitSince) < 2*normal {
 				return 0
 			}
 		}
@@ -59,15 +77,15 @@ func (p *playoutClock) due(depth int) int {
 		p.next = now.Add(-playoutLateness)
 	}
 	n := 0
-	for n < playoutBurstLimit && !now.Before(p.next) {
+	for n < burstLimit && !now.Before(p.next) {
 		if n == depth {
 			p.running = false
 			break
 		}
 		// Excess backlog drains at no more than 33 Hz.
-		interval := playoutInterval
+		interval := normal
 		if depth-n > 2 {
-			interval = playoutCatchupInterval
+			interval = catchup
 		}
 		p.next = p.next.Add(interval)
 		n++

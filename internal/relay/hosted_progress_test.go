@@ -191,7 +191,7 @@ func TestHostedClientRefusesAnotherWelcomeVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var traffic trafficCounter
-	if _, _, err := exchangeHostedHello(client, &traffic, hostedVersion, hello, "", 0); err == nil || !strings.Contains(err.Error(), "version 8; this relay answered version 7") {
+	if _, _, err := exchangeHostedHello(client, &traffic, hostedVersion, hello, "", 0); err == nil || !strings.Contains(err.Error(), "version 9; this relay answered version 7") {
 		t.Fatalf("welcome in another version: %v", err)
 	}
 }

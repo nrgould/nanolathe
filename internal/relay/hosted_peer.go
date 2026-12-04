@@ -22,6 +22,7 @@ type hostedPeer struct {
 	version       uint16         // the protocol its hello spoke, answered in kind
 	name          string         // version 8: the display name its hello carried
 	chatRate      hostedChatRate // owned by the room goroutine
+	speedRate     hostedChatRate // owned by the room goroutine
 	room          *hostedRoom
 	seat          uint8 // assigned at admission
 	slot          uint8 // assigned at Start

@@ -344,15 +344,16 @@ func (r *LocalRelay) run() {
 // Acknowledge, OpeningReady and SendChat writers, and Close and DrainChat
 // from any goroutine (DESIGN_MULTIPLAYER §16.4.2, §16.5.2, §12.2).
 type LocalClient struct {
-	conn          net.Conn
-	idle          time.Duration // zero for the loopback prototype
-	maxCommand    int           // the hosted relay's smaller per-command bound, or zero
-	writeMu       sync.Mutex
-	version       uint16         // zero for the loopback prototype
-	started       atomic.Bool    // Started consumed by the lobby or grant reader
-	autoOpening   bool           // direct streams have no presentation opening
-	openingReady  bool           // writeMu: marker already sent
-	chatRate      hostedChatRate // writeMu: the sender's own rate limit
+	conn         net.Conn
+	idle         time.Duration // zero for the loopback prototype
+	maxCommand   int           // the hosted relay's smaller per-command bound, or zero
+	writeMu      sync.Mutex
+	version      uint16         // zero for the loopback prototype
+	started      atomic.Bool    // Started consumed by the lobby or grant reader
+	autoOpening  bool           // direct streams have no presentation opening
+	openingReady bool           // writeMu: marker already sent
+	chatRate     hostedChatRate // writeMu: the sender's own rate limit
+	hostedSpeedState
 	sequence      uint64
 	readTick      uint32
 	readPosition  uint64
@@ -460,6 +461,13 @@ func (c *LocalClient) ReadGrant() (LocalGrant, error) {
 		if body[0] == hostedChatMessage {
 			// Chat never enters the stream (§12.2).
 			if err := c.recordChat(body); err != nil {
+				return LocalGrant{}, err
+			}
+			continue
+		}
+		if body[0] == hostedSpeedMessage {
+			// Speed is pacing, not a grant (§4.4).
+			if err := c.recordSpeed(body); err != nil {
 				return LocalGrant{}, err
 			}
 			continue

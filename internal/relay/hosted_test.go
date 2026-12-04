@@ -658,10 +658,10 @@ func TestHostedVersionAndHelloFraming(t *testing.T) {
 		}
 	}
 	// Another version is told the served versions and its own (§12.2).
-	for _, version := range []byte{1, 5, 6, 9} {
+	for _, version := range []byte{1, 5, 6, 10} {
 		other := bytes.Clone(body)
 		other[1] = version
-		if _, err := decodeHostedHello(other); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("version 7 or 8; this client sent version %d", version)) {
+		if _, err := decodeHostedHello(other); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("version 7 or 9; this client sent version %d", version)) {
 			t.Fatalf("version %d: %v", version, err)
 		}
 	}
