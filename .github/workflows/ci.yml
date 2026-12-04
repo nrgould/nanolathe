@@ -2,6 +2,7 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 env:
   # Retail-asset-dependent tests are opt-in via NANOLATHE_TA_ROOT or
