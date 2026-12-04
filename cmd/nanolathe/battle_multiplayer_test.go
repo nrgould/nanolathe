@@ -372,6 +372,33 @@ func TestOnlineBackgroundPumpsTheBattleAndDropsItsEvents(t *testing.T) {
 	}
 }
 
+// An online battle never starts the simulation goroutine, yet the modern
+// window's client leaves its audio drain to the host's join. The join must
+// still drain the battle's events once a frame, or every battle cue is silent
+// while music plays on (the 2026-12 friends' report).
+func TestOnlineBattleJoinDrainsAudioUnderAsyncClient(t *testing.T) {
+	b := newTestBattle(testCatalogON05(), testWorldON05(20, 20))
+	b.multiplayer = &battleMultiplayer{driver: &testLocalBattleDriver{}}
+	cl, err := client.New(client.Options{Buffer: b.sess.Snapshot, Width: 640, Height: 480})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl.SetAsyncSimulation(true)
+	b.syncSimulationMode(cl)
+	if b.sim != nil {
+		t.Fatal("an online battle started the simulation goroutine")
+	}
+	staging := b.sess.Snapshot.BeginWrite()
+	staging.Events = []frame.EventView{{Tick: 1, Kind: frame.EventKindAudio, Sound: "test"}}
+	if err := b.sess.Snapshot.Publish(1); err != nil {
+		t.Fatal(err)
+	}
+	b.joinSimulation(cl)
+	if n := b.sess.Snapshot.PendingCommittedEvents(); n != 0 {
+		t.Fatalf("the join left %d audio events undrained", n)
+	}
+}
+
 // Single-player battles and an idle menu keep waiting for the page's frames.
 func TestOnlineBackgroundLeavesOtherGamesAlone(t *testing.T) {
 	b := newTestBattle(testCatalogON05(), testWorldON05(20, 20))

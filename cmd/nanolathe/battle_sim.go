@@ -148,7 +148,18 @@ func (b *battleSession) syncSimulationMode(cl *client.Client) {
 // applies, on the game goroutine, everything the synchronous step applied
 // inside or right after that batch (see the file comment).
 func (b *battleSession) joinSimulation(cl *client.Client) {
-	if b == nil || b.sim == nil {
+	if b == nil {
+		return
+	}
+	if b.sim == nil {
+		// Under AsyncSimulation the client leaves the audio drain to this
+		// join, but an online battle or replay steps on this goroutine and
+		// never starts the simulation goroutine (syncSimulationMode). The
+		// host still drains its audio once a frame, or every battle cue is
+		// silent while music, serviced elsewhere, plays on.
+		if cl != nil && cl.AsyncSimulation() {
+			cl.TickPresentationAudio()
+		}
 		return
 	}
 	r := b.sim
