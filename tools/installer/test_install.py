@@ -15,7 +15,7 @@ import unittest
 
 INSTALLER = Path(__file__).with_name("install.sh").resolve()
 REVISION = "a" * 40
-MAIN_URL = "https://api.github.com/repos/nanolathe-gg/nanolathe/commits/main"
+MAIN_URL = "https://api.github.com/repos/nrgould/nanolathe/commits/main"
 
 
 def archive(path, files):
@@ -57,7 +57,7 @@ if [ -n "${NANOLATHE_UPDATE_STATUS:-}" ]; then cat "$NANOLATHE_UPDATE_STATUS" >>
 case "$url" in
   https://api.github.com/*) [ "${MAIN_OFFLINE:-0}" = 0 ] || exit 28; if [ -n "${MAIN_REVISION:-}" ]; then printf '%s' "$MAIN_REVISION"; else cat "$FIXTURE_DIR/main-revision"; fi ;;
   */release.txt) [ "${OFFLINE:-0}" = 0 ] || exit 28; cp "$FIXTURE_DIR/release.txt" "$target" ;;
-  https://nanolathe.gg/install.sh) sleep "${UPDATE_DOWNLOAD_DELAY:-0}"; cp "$FIXTURE_DIR/install.sh" "$target" ;;
+  https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/install.sh) sleep "${UPDATE_DOWNLOAD_DELAY:-0}"; cp "$FIXTURE_DIR/install.sh" "$target" ;;
   https://go.dev/dl/*) cp "$FIXTURE_DIR/go.tar.gz" "$target" ;;
   https://codeload.github.com/*) cp "$FIXTURE_DIR/source.tar.gz" "$target" ;;
   *) exit 12 ;;
@@ -196,7 +196,7 @@ chmod +x "$output"
                          ["--root", str(self.root), "--save-dir", str(self.base / "saves")])
         self.assertEqual((self.path / "settings-path").read_text().strip(), str(self.base / "settings.json"))
         self.assertEqual((self.path / "downloads").read_text(),
-                         before + "https://nanolathe.gg/install/release.txt\n" + MAIN_URL + "\n")
+                         before + "https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt\n" + MAIN_URL + "\n")
         desktop = (self.home / "share/applications/nanolathe.desktop").read_text()
         self.assertIn("Terminal=true", desktop)
         self.assertIn(r"\\$literal", desktop)
@@ -328,10 +328,10 @@ chmod +x "$output"
         self.assert_played(selected)
         self.assertEqual((self.base / "game-root").read_text().strip(), str(self.root))
         downloads = (self.path / "downloads").read_text().splitlines()
-        self.assertEqual(downloads, ["https://nanolathe.gg/install/release.txt", MAIN_URL,
-                                     "https://nanolathe.gg/install.sh",
-                                     "https://nanolathe.gg/install/release.txt", MAIN_URL,
-                                     "https://codeload.github.com/nanolathe-gg/nanolathe/tar.gz/" + "c" * 40])
+        self.assertEqual(downloads, ["https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt", MAIN_URL,
+                                     "https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/install.sh",
+                                     "https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt", MAIN_URL,
+                                     "https://codeload.github.com/nrgould/nanolathe/tar.gz/" + "c" * 40])
         options = (self.path / "curl-options").read_text().splitlines()
         self.assertTrue(options[0].startswith("--disable "))
         self.assertIn("--max-time 3", options[0])
@@ -344,7 +344,7 @@ chmod +x "$output"
         self.assertTrue(answered, output)
         self.assert_played(previous)
         self.assertEqual((self.path / "downloads").read_text().splitlines(),
-                         ["https://nanolathe.gg/install/release.txt", MAIN_URL])
+                         ["https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt", MAIN_URL])
         self.assertEqual((self.path / "builds").read_text(), "built")
 
     def test_unattended_update_keeps_current_without_prompt(self):
@@ -357,7 +357,7 @@ chmod +x "$output"
         self.assertEqual((self.path / "launched-binaries").read_text().splitlines(),
                          [str(previous / "nanolathe")])
         self.assertEqual((self.path / "downloads").read_text().splitlines(),
-                         ["https://nanolathe.gg/install/release.txt", MAIN_URL])
+                         ["https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt", MAIN_URL])
 
     def test_failed_check_never_prompts_and_plays_current(self):
         previous = self.prepare_update()
@@ -383,7 +383,7 @@ chmod +x "$output"
                 answered, output = self.launch_update(**environment)
                 self.assertFalse(answered, output)
                 self.assert_played(previous)
-                expected = ["https://nanolathe.gg/install/release.txt"]
+                expected = ["https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt"]
                 if "MAIN_REVISION" in environment or "MAIN_OFFLINE" in environment:
                     expected.append(MAIN_URL)
                 self.assertEqual((self.path / "downloads").read_text().splitlines(), expected)

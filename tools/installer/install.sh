@@ -62,14 +62,14 @@ latest_revision() {
     revision=$(curl --disable --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error \
         --connect-timeout 2 --max-time "$1" --max-filesize 128 \
         --header 'Accept: application/vnd.github.sha' --header 'Cache-Control: no-cache' \
-        --user-agent 'Nanolathe-installer' https://api.github.com/repos/nanolathe-gg/nanolathe/commits/main) || return 1
+        --user-agent 'Nanolathe-installer' https://api.github.com/repos/nrgould/nanolathe/commits/main) || return 1
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || return 1
     printf '%s' "$revision"
 }
 install_release() {
     stage=$(mktemp -d "$base/.install-XXXXXXXX")
     progress 'Checking the latest release…'
-    fetch https://nanolathe.gg/install/release.txt "$stage/release.txt"
+    fetch https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt "$stage/release.txt"
     local line key value seen='|' version= revision= source_hash= go_version= go_da= go_dx= go_la= go_lx= zip_hash= go_wx= go_wa=
     while IFS= read -r line || [ -n "$line" ]; do
         [ -n "$line" ] || fail 'empty manifest line'
@@ -109,7 +109,7 @@ install_release() {
         mv "$stage/go" "$toolchain"
     fi
     progress 'Downloading Nanolathe…'
-    fetch "https://codeload.github.com/nanolathe-gg/nanolathe/tar.gz/$revision" "$stage/source.tar.gz"
+    fetch "https://codeload.github.com/nrgould/nanolathe/tar.gz/$revision" "$stage/source.tar.gz"
     progress 'Unpacking the download…'
     # The source hashes describe the legacy snapshot. Current main is downloaded
     # over HTTPS using the immutable commit resolved above.
@@ -184,7 +184,7 @@ latest_revision() {
     revision=$(curl --disable --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error \
         --connect-timeout 2 --max-time "$1" --max-filesize 128 \
         --header 'Accept: application/vnd.github.sha' --header 'Cache-Control: no-cache' \
-        --user-agent 'Nanolathe-installer' https://api.github.com/repos/nanolathe-gg/nanolathe/commits/main) || return 1
+        --user-agent 'Nanolathe-installer' https://api.github.com/repos/nrgould/nanolathe/commits/main) || return 1
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || return 1
     printf '%s' "$revision"
 }
@@ -227,7 +227,7 @@ offer_update() (
     trap cleanup_update EXIT
     curl --disable --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent \
         --connect-timeout 2 --max-time 3 --max-filesize 16384 \
-        --output "$update_stage/release.txt" https://nanolathe.gg/install/release.txt 2>/dev/null || return 1
+        --output "$update_stage/release.txt" https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt 2>/dev/null || return 1
     read_update_manifest "$release/release.txt" || return 1
     installed_revision=$manifest_revision
     if [ -f "$release/source-revision" ]; then
@@ -268,7 +268,7 @@ APPLE
     printf 'Downloading the Nanolathe updater…\n'
     if ! curl --disable --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error \
         --connect-timeout 5 --max-time 60 --max-filesize 1048576 \
-        --output "$update_stage/install.sh" https://nanolathe.gg/install.sh; then
+        --output "$update_stage/install.sh" https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/install.sh; then
         printf 'Update download failed; playing the current version.\n' >&2; return 1
     fi
     if command -v shasum >/dev/null; then

@@ -17,7 +17,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/relay"
 )
 
-const defaultAddress = "wss://relay.nanolathe.gg/relay"
+const defaultAddress = "wss://ta-friends-relay.fly.dev/relay"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

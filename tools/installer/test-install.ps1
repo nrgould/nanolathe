@@ -143,7 +143,7 @@ try {
             }
         } else {
             Invoke-NanolatheInstaller
-            Assert-Equal ($run.Requests -join ' ') 'https://api.github.com/repos/nanolathe-gg/nanolathe/releases?per_page=50' "$($case.Name): reads only the release listing"
+            Assert-Equal ($run.Requests -join ' ') 'https://api.github.com/repos/nrgould/nanolathe/releases?per_page=50' "$($case.Name): reads only the release listing"
             Assert-Equal ($run.Downloads -join ' ') ('https://example.invalid/native-12/SHA256SUMS https://example.invalid/native-12/Nanolathe-Setup.exe') "$($case.Name): downloads the checksums, then the launcher"
             Assert-Equal ([IO.File]::ReadAllText($launcherPath)) 'authored launcher' "$($case.Name): installs the launcher"
             Assert-Equal $run.Updates 1 "$($case.Name): the launcher installs the game once"
