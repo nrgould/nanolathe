@@ -32,11 +32,33 @@ func (g *gameShell) attachSettings() {
 	}
 	g.applySettings(loaded)
 	g.settingsWritable = true
+	g.applyFriendsControls()
 	// The display-option bits reach the presentation as soon as they are
 	// read; retail's own loader installs them the same way [07 R-FE-01 §6].
 	g.applyRetailVisualOptions(clPtr)
 	applyGlowStrength(clPtr, g.display)
 	applyGammaOption(clPtr, g.display.Gamma)
+}
+
+// friendsControlsKey marks, in the controls-offered list, that this fork's
+// controls were applied (applyFriendsControls).
+const friendsControlsKey = "fork:friends-controls"
+
+// applyFriendsControls turns on, once, the two controls the friends' fork
+// plays with: a plain digit recalls its control group and Ctrl+Shift queues
+// 100 factory products. Both are the Community preset's rows (controls_preset.go)
+// and stay ordinary preferences: the player can switch either back, and the
+// once-only marker keeps that choice. Retail's defaults are unchanged.
+func (g *gameShell) applyFriendsControls() {
+	if settings.ControlsWereOffered(g.controlsOffered, friendsControlsKey) {
+		return
+	}
+	g.switchAlt = true
+	p := g.presentation
+	p.FactoryHundredBatch = 1
+	g.setPresentation(p)
+	g.controlsOffered = settings.MarkControlsOffered(g.controlsOffered, friendsControlsKey)
+	g.saveSettings()
 }
 
 // applyGlowStrength hands the persisted glow strength to a client, whose
