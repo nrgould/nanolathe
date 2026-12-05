@@ -614,6 +614,7 @@ func buildWindowedShell(opts Options, cs *contentSet, cl *client.Client) (*gameS
 	// panel is drawn, the way retail reads its registry block during startup
 	// [07 §4].
 	shell.attachSettings()
+	shell.applyFriendsControls()
 	shell.enforceModGameplayMinimum()
 	shell.cam = &camera.Camera{X: 0, Z: 0, ViewW: retailScreenW, ViewH: retailScreenH, MapW: retailScreenW, MapH: retailScreenH}
 	clPtr = cl // entering a battle morphs THIS client
