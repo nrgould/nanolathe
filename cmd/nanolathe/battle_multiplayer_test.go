@@ -191,9 +191,10 @@ func TestLocalMultiplayerMenusAndClockCannotAdvanceWithoutGrant(t *testing.T) {
 	cl.SetAsyncSimulation(true)
 	defer cl.SetAsyncSimulation(false)
 	b.syncSimulationMode(cl)
-	if b.sim != nil {
-		t.Fatal("online battle launched asynchronous wall-clock simulation")
+	if b.sim == nil {
+		t.Fatal("online battle did not run its granted ticks on the simulation goroutine")
 	}
+	defer b.stopSimulation(cl)
 	b.applyGameSpeedSetting(settings.Settings{GameSpeed: 20})
 	b.togglePause()
 	b.setGameSpeed(5)
@@ -213,6 +214,11 @@ func TestLocalMultiplayerMenusAndClockCannotAdvanceWithoutGrant(t *testing.T) {
 	b.openBattleMenu()
 	before := b.sess.Clock.GlobalTick
 	b.viewerStep(1, cl)
+	if d.pumps != 0 {
+		t.Fatal("the pump ran inside the host step instead of after it")
+	}
+	b.launchSimulation(cl)
+	b.joinSimulation(cl)
 	if d.pumps != 1 || b.sess.Clock.GlobalTick != before {
 		t.Fatal("modal update did not pump exactly once or stepped wall clock")
 	}
@@ -372,10 +378,9 @@ func TestOnlineBackgroundPumpsTheBattleAndDropsItsEvents(t *testing.T) {
 	}
 }
 
-// An online battle never starts the simulation goroutine, yet the modern
-// window's client leaves its audio drain to the host's join. The join must
-// still drain the battle's events once a frame, or every battle cue is silent
-// while music plays on (the 2026-12 friends' report).
+// The modern window's client leaves its audio drain to the host's join. The
+// join must drain an online battle's events once a frame, or every battle cue
+// is silent while music plays on (the 2026-12 friends' report).
 func TestOnlineBattleJoinDrainsAudioUnderAsyncClient(t *testing.T) {
 	b := newTestBattle(testCatalogON05(), testWorldON05(20, 20))
 	b.multiplayer = &battleMultiplayer{driver: &testLocalBattleDriver{}}
@@ -385,9 +390,7 @@ func TestOnlineBattleJoinDrainsAudioUnderAsyncClient(t *testing.T) {
 	}
 	cl.SetAsyncSimulation(true)
 	b.syncSimulationMode(cl)
-	if b.sim != nil {
-		t.Fatal("an online battle started the simulation goroutine")
-	}
+	defer b.stopSimulation(cl)
 	staging := b.sess.Snapshot.BeginWrite()
 	staging.Events = []frame.EventView{{Tick: 1, Kind: frame.EventKindAudio, Sound: "test"}}
 	if err := b.sess.Snapshot.Publish(1); err != nil {
@@ -439,4 +442,57 @@ func TestOnlineBackgroundFollowsTheLobby(t *testing.T) {
 	if g.onlineBackgroundStep(nil) {
 		t.Fatal("the chooser after leaving still asks for background steps")
 	}
+}
+
+// Under the asynchronous simulation an online pump runs on the simulation
+// goroutine after the host step, and its outcome is applied on the game
+// goroutine: a transport failure on the next host step, or when the goroutine
+// stops first, without being lost or reported twice.
+func TestOnlinePumpRunsOnTheSimulationGoroutine(t *testing.T) {
+	b := newTestBattle(testCatalogON05(), testWorldON05(20, 20))
+	d := &testLocalBattleDriver{}
+	b.multiplayer = &battleMultiplayer{driver: d}
+	cl, err := client.New(client.Options{Buffer: b.sess.Snapshot, Width: 640, Height: 480})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.cl = cl
+	cl.SetAsyncSimulation(true)
+	b.syncSimulationMode(cl)
+	if b.sim == nil {
+		t.Fatal("online battle stepped on the game goroutine")
+	}
+	b.pumpLocalMultiplayer(cl)
+	b.launchSimulation(cl)
+	b.joinSimulation(cl)
+	if d.pumps != 1 || b.multiplayer.failure != nil {
+		t.Fatalf("pumps %d failure %v", d.pumps, b.multiplayer.failure)
+	}
+	sentinel := errors.New("test disconnect")
+	d.failure = sentinel
+	b.pumpLocalMultiplayer(cl)
+	b.launchSimulation(cl)
+	b.joinSimulation(cl)
+	b.pumpLocalMultiplayer(cl)
+	if d.pumps != 2 || d.closes != 1 || b.multiplayer.failure != sentinel {
+		t.Fatalf("failure not applied once: pumps %d closes %d failure %v", d.pumps, d.closes, b.multiplayer.failure)
+	}
+	b.syncSimulationMode(cl)
+	if b.sim != nil {
+		t.Fatal("a failed online battle kept the simulation goroutine")
+	}
+
+	// A failure the goroutine reports as it stops is applied too.
+	b = newTestBattle(testCatalogON05(), testWorldON05(20, 20))
+	d = &testLocalBattleDriver{failure: sentinel}
+	b.multiplayer = &battleMultiplayer{driver: d}
+	b.cl = cl
+	b.syncSimulationMode(cl)
+	b.pumpLocalMultiplayer(cl)
+	b.launchSimulation(cl)
+	b.stopSimulation(cl)
+	if b.sim != nil || d.closes != 1 || b.multiplayer.failure != sentinel {
+		t.Fatal("stopping the goroutine lost the pump's failure")
+	}
+	cl.SetAsyncSimulation(false)
 }

@@ -254,9 +254,33 @@ func (b *battleSession) pumpLocalMultiplayer(cl *client.Client) {
 	b.drainOnlineChat()
 }
 
+// asyncOnline reports whether this battle's granted ticks run on the
+// simulation goroutine (battle_sim.go): a live online battle, not a replay
+// playback or a takeover, whose driver has not failed. Running them there
+// lets a tick overlap the frame being drawn instead of adding to it, which
+// is what keeps a slower machine at the room's pace, and with it every other
+// seat, once an army is large (DESIGN_GPU_RENDERER §13.13). The ticks and the
+// commands they carry are the same either way; only where they run moves.
+func (b *battleSession) asyncOnline() bool {
+	return b != nil && b.multiplayer != nil && b.multiplayer.driver != nil && b.multiplayer.failure == nil &&
+		b.playback == nil && b.takeover == nil
+}
+
+// pumpMultiplayerTicks runs the ticks the relay has granted. Under the
+// asynchronous simulation it first applies what the joined pump left, then
+// hands the next pump to the simulation goroutine, which runs it once this
+// host step returns (launchSimulation); otherwise it pumps here.
 func (b *battleSession) pumpMultiplayerTicks(cl *client.Client) {
 	if b == nil || b.multiplayer == nil || b.multiplayer.driver == nil || b.multiplayer.failure != nil {
 		return
+	}
+	if r := b.sim; r != nil && r.pumped {
+		r.pumped = false
+		b.finishMultiplayerPump(cl, r.pumpAdvanced, r.pumpErr)
+		r.pumpAdvanced, r.pumpErr = false, nil
+		if b.multiplayer.failure != nil {
+			return
+		}
 	}
 	// A browser page that stops presenting frames keeps pumping from its
 	// background step (online_browser_js.go); native hosts have none.
@@ -273,7 +297,18 @@ func (b *battleSession) pumpMultiplayerTicks(cl *client.Client) {
 		}
 		m.openingSent = true
 	}
+	if r := b.sim; r != nil {
+		r.pending = &simRun{sess: b.sess, pump: b.multiplayer.driver.Pump}
+		return
+	}
 	advanced, err := b.multiplayer.driver.Pump()
+	b.finishMultiplayerPump(cl, advanced, err)
+}
+
+// finishMultiplayerPump is the game goroutine's part of a pump, with the
+// session quiescent: the network statistics, rejected local commands, a
+// transport failure, and the bookkeeping of a pump that ran ticks.
+func (b *battleSession) finishMultiplayerPump(cl *client.Client, advanced bool, err error) {
 	b.multiplayer.net.observe(b.sess, time.Now())
 	for _, receipt := range b.sess.DrainCommandReceipts() {
 		if receipt.Stamp.Seat == b.sess.LocalOwner && receipt.Outcome == session.CommandRejected {
@@ -288,15 +323,46 @@ func (b *battleSession) pumpMultiplayerTicks(cl *client.Client) {
 		}
 		b.onlineNotice("Multiplayer stopped: " + err.Error())
 	}
-	if advanced {
-		b.applyPublishedCamera(b.sess.Snapshot.Current())
+	if !advanced {
+		return
+	}
+	if b.sim != nil {
+		// The join already fed every publication to the camera and the
+		// effect histories; rebase the presentation clock on the newest one
+		// so the drawn world moves between joins (battle_present.go).
 		b.syncLocalInterface()
 		b.noteTickTiming()
+		b.noteOnlinePresentStep()
 		if cl != nil {
-			cl.ObserveCommittedTick()
 			cl.NoteTicksReleased(1)
 		}
+		return
 	}
+	b.applyPublishedCamera(b.sess.Snapshot.Current())
+	b.syncLocalInterface()
+	b.noteTickTiming()
+	if cl != nil {
+		cl.ObserveCommittedTick()
+		cl.NoteTicksReleased(1)
+	}
+}
+
+// noteOnlinePresentStep rebases the asynchronous presentation clock after a
+// joined pump ran ticks. The relay, not the budget, releases an online tick,
+// so the clock is stamped at the join with the tick after the newest joined
+// one: the world then moves on at the room's speed until the next join, and
+// holds on the newest joined tick if that join brings none.
+func (b *battleSession) noteOnlinePresentStep() {
+	if b.sim == nil || !b.sim.observedValid {
+		return
+	}
+	speed := int32(relay.HostedNormalSpeed)
+	if link := b.onlineSpeedLink(); link != nil {
+		speed = int32(link.Speed())
+	}
+	b.simPaused, b.simActive = false, speed
+	now := b.presentMillis()
+	b.notePresentStep(now, 0, float64(b.sim.observedTick)+1, speed)
 }
 
 func (b *battleSession) submitLocalMultiplayer(c session.HumanCommand) (uint64, error) {
@@ -305,6 +371,12 @@ func (b *battleSession) submitLocalMultiplayer(c session.HumanCommand) (uint64, 
 	}
 	if b.multiplayer == nil || b.multiplayer.driver == nil {
 		return 0, localMultiplayerError("command", "a connected, running local relay")
+	}
+	if b.sim != nil && b.sim.running {
+		// Capturing a command reads the session, so a pump still running on
+		// the simulation goroutine finishes first. Input arrives after the
+		// host step's join, so this is only a guard.
+		b.joinSimulation(b.cl)
 	}
 	return b.multiplayer.driver.Submit(c)
 }
@@ -371,6 +443,10 @@ func (g *gameShell) onlineBackgroundStep(cl *client.Client) bool {
 // replaying them all at once. Chat lines wait in the connection's inbox for
 // the next frame.
 func (b *battleSession) pumpBackground(cl *client.Client) {
+	// The background step pumps on this goroutine: join the simulation
+	// goroutine and stop it, and the next presented frame starts it again
+	// (syncSimulationMode).
+	b.stopSimulation(cl)
 	b.pumpMultiplayerTicks(cl)
 	if m := b.multiplayer; m != nil && b.sess != nil && b.sess.Snapshot != nil {
 		m.dropped = b.sess.Snapshot.DrainCommittedEvents(m.dropped)

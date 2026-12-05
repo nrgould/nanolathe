@@ -38,11 +38,14 @@ import (
 // before a publication is drawn, and a pre-recorded pass and the Draw that
 // consumes it name the same pair.
 
-// simRun is one launched batch.
+// simRun is one launched batch: a prepared step plan, or in an online battle
+// the lockstep driver's pump of the ticks the relay has granted
+// (pumpMultiplayerTicks).
 type simRun struct {
 	sess   *session.Session
 	plan   session.StepPlan
 	timing *simPhaseTimer
+	pump   func() (bool, error)
 }
 
 // battleSim is the simulation goroutine and the host's bookkeeping for it. All
@@ -83,6 +86,13 @@ type battleSim struct {
 	timing         *simPhaseTimer
 	observerBefore func(string, uint32)
 	launchedTicks  int
+	// pumped says the joined batch was an online pump, and pumpAdvanced and
+	// pumpErr are what it returned. The goroutine writes them before it
+	// reports the batch done, and the host reads them after the join.
+	pumped       bool
+	launchedPump bool
+	pumpAdvanced bool
+	pumpErr      error
 }
 
 func newBattleSim() *battleSim {
@@ -105,7 +115,11 @@ func (r *battleSim) serve() {
 		if run.timing != nil {
 			run.timing.begin(started)
 		}
-		run.sess.ExecuteStep(run.plan)
+		if run.pump != nil {
+			r.pumpAdvanced, r.pumpErr = run.pump()
+		} else {
+			run.sess.ExecuteStep(run.plan)
+		}
 		elapsed := time.Since(started)
 		if run.timing != nil {
 			run.timing.end(started.Add(elapsed))
@@ -116,12 +130,14 @@ func (r *battleSim) serve() {
 
 // syncSimulationMode starts or stops the simulation goroutine to match the
 // client's presentation: only the modern window path sets AsyncSimulation.
-// It runs at the start of a host step, after any running batch was joined.
+// An online battle's granted ticks run there too (asyncOnline); a replay
+// playback or takeover steps on the game goroutine. It runs at the start of a
+// host step, after any running batch was joined.
 func (b *battleSession) syncSimulationMode(cl *client.Client) {
 	if b == nil || b.sess == nil {
 		return
 	}
-	want := !b.onlineBattle() && cl != nil && cl.AsyncSimulation() && b.sess.Snapshot != nil
+	want := (!b.onlineBattle() || b.asyncOnline()) && cl != nil && cl.AsyncSimulation() && b.sess.Snapshot != nil
 	switch {
 	case want && b.sim == nil:
 		r := newBattleSim()
@@ -167,6 +183,7 @@ func (b *battleSession) joinSimulation(cl *client.Client) {
 		waitStarted := time.Now()
 		r.lastRun = <-r.done
 		r.running = false
+		r.pumped = r.launchedPump
 		if cl != nil {
 			cl.NoteSimulationTime(r.lastRun)
 			cl.NoteSimulationJoin(time.Since(waitStarted), r.lastRun)
@@ -222,6 +239,7 @@ func (b *battleSession) launchSimulation(cl *client.Client) {
 	}
 	b.sim.running = true
 	b.sim.launchedTicks = run.plan.Ticks()
+	b.sim.launchedPump = run.pump != nil
 	b.sim.runs <- run
 }
 
@@ -232,6 +250,14 @@ func (b *battleSession) stopSimulation(cl *client.Client) {
 		return
 	}
 	b.joinSimulation(cl)
+	if r := b.sim; r.pumped {
+		// An online pump's outcome, a transport failure included, is applied
+		// before the goroutine goes.
+		r.pumped = false
+		if b.multiplayer != nil && b.multiplayer.failure == nil {
+			b.finishMultiplayerPump(cl, r.pumpAdvanced, r.pumpErr)
+		}
+	}
 	if b.sim.timing != nil && b.sess != nil {
 		b.sess.PhaseObserver = b.sim.observerBefore
 	}

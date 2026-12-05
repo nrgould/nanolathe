@@ -2831,6 +2831,24 @@ goroutine, in the order the synchronous step made it (`cmd/nanolathe/battle_sim.
    queued (`HumanGameplay`): it rebinds rule state the HUD reads while it draws,
    so that pump runs inside the host step instead.
 
+**Online battles.** A live online battle runs on the same goroutine
+(`battleSession.asyncOnline`): there the relay, not the tick budget, releases
+ticks, so step 2 hands the lockstep driver's `Pump` to the goroutine in place
+of a prepared plan, and the next host step's join applies what it returned —
+network statistics, rejected local commands, a transport failure — before the
+host takes input and submits commands. The pump is the same code on either
+goroutine, so the ticks and the commands they carry are unchanged. The
+presentation clock below is rebased at each join that brought ticks, on the
+tick after the newest joined one at the room's speed. A replay playback and a
+replay takeover stay on the synchronous path. Before this, an online battle
+ran every granted tick inside the host step: a machine whose tick and Draw
+together passed the frame budget fell behind the relay's grants, and the relay
+then held every other seat to it (friends' report, 2026-12: lag from about
+1,700 units at double speed on a Windows seat).
+`TestOnlineLobbyTwoClientsAsyncRetail` plays two seats through a real local
+relay this way, one composing a frame while its pump runs, and requires the
+replicas to agree.
+
 `Session.Step` is exactly `ExecuteStep(PrepareStep(scaled))`, commands reach the
 same sub-ticks, and the authoritative sequence is unchanged; only where the
 sub-ticks run moves. The retail test `TestAsynchronousSimulationMatchesSynchronous`
