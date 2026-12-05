@@ -57,3 +57,16 @@ func (b *battleSession) drainOnlineSpeed() {
 		}
 	}
 }
+
+// onlineRoomSpeed is the room's speed on retail's 1..20 scale while this
+// battle runs online, as the relay last announced it.
+func (b *battleSession) onlineRoomSpeed() (int, bool) {
+	if b == nil || !b.onlineBattle() {
+		return 0, false
+	}
+	link := b.onlineSpeedLink()
+	if link == nil {
+		return 0, false
+	}
+	return int(link.Speed()), true
+}

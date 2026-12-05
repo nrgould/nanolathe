@@ -399,3 +399,42 @@ func TestChatLineForAnnouncements(t *testing.T) {
 		t.Fatalf("refusal %v", err)
 	}
 }
+
+// fakeSpeedLink is a chat link that also carries the room's speed.
+type fakeSpeedLink struct {
+	fakeChatLink
+	speed     uint8
+	requested []uint8
+}
+
+func (f *fakeSpeedLink) RequestSpeed(speed uint8) error {
+	f.requested = append(f.requested, speed)
+	return nil
+}
+func (f *fakeSpeedLink) Speed() uint8 { return f.speed }
+func (f *fakeSpeedLink) TakeSpeedNote() (relay.HostedSpeedNote, bool) {
+	return relay.HostedSpeedNote{}, false
+}
+
+// The in-battle Options game-speed knob asks the relay for the room's speed
+// online, as the + and - keys do, and opens over the room's speed rather
+// than the local clock's (DESIGN_MULTIPLAYER §4.4).
+func TestOnlineOptionsGameSpeedAsksTheRelay(t *testing.T) {
+	b := newTestBattle(testCatalogON05(), testWorldON05(20, 20))
+	link := &fakeSpeedLink{speed: 14}
+	b.multiplayer = &battleMultiplayer{driver: &testLocalBattleDriver{}, chat: onlineChat{link: link}}
+	b.sess.Clock.Requested, b.sess.Clock.Active = 10, 10
+	if speed, ok := b.onlineRoomSpeed(); !ok || speed != 14 {
+		t.Fatalf("room speed %d %v", speed, ok)
+	}
+	g := &gameShell{battle: b, gameSpeed: 18}
+	optionsState = &retailOptionsState{inBattle: true}
+	t.Cleanup(func() { optionsState = nil })
+	g.applyRetailBattleGameSpeed()
+	if len(link.requested) != 1 || link.requested[0] != 18 {
+		t.Fatalf("requested %v", link.requested)
+	}
+	if b.sess.Clock.Requested != 10 || b.sess.Clock.Active != 10 {
+		t.Fatal("the knob changed the local clock of an online battle")
+	}
+}

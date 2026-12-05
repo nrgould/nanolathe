@@ -313,8 +313,9 @@ and a room with no progress for too long fails (§16.5.2). Pacing decides
 *when* ticks run, never *what* they compute. A battle therefore runs no
 faster than its slowest participant can simulate.
 
-**Speed (hosted protocol version 9).** A playing seat's speed key sends the
-relay an absolute speed request. The relay applies it only when every
+**Speed (hosted protocol version 9).** A playing seat's speed key, or the
+in-battle Options game-speed knob, sends the relay an absolute speed request;
+the knob opens on the room's speed. The relay applies it only when every
 playing seat speaks version 9, at most a few times a second per seat: it
 seals its current grant, sends every seat a speed note naming the seat and
 the new speed, and seals each later grant at `30 × speed / 10` ticks a
@@ -339,7 +340,8 @@ describe host timing and are excluded from state checks in every session
 kind. In a lockstep battle the host calls that pause or change speed
 (`Session.SetPaused`, `Session.AdjustSpeed` — reached from the battle menu,
 debug capture and the preferred game speed at entry) never touch the
-session; menus keep receiving grants. Retail's multiplayer clock path
+session; menus keep receiving grants. The Options knob asks the relay
+instead, as above. Retail's multiplayer clock path
 (`AdvanceMP`, [DESIGN_RUNTIME_DETERMINISM §3.4](DESIGN_RUNTIME_DETERMINISM.md))
 stays unused.
 
