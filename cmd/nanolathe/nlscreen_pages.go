@@ -1059,6 +1059,9 @@ func (s *nlScreen) controlCards() []nlCard {
 		half("groupbuild", "Group build", []string{"armsilo", "armamd"}, []string{"Off", "On"}, []string{"One unit's page", "Builds on every selected"},
 			func(p *settings.Presentation) *int { return &p.GroupBuildPage },
 			"With several factories or silos of one type selected, the build page stays up and each click adds to every one of them."),
+		half("linebuild", "X line build", []string{"armdrag", "armllt"}, []string{"Off", "On"}, []string{"X is On/off", "Hold X: rows and rings"},
+			func(p *settings.Presentation) *int { return &p.LineBuild },
+			"With a building chosen, hold X and click to start a row, click again to queue it. Click a unit to ring it. The wheel or [ ] sets the gap."),
 		{
 			key: "digits", label: "Digit keys", pics: []string{"armcom", "armck"}, kind: nlHalves,
 			steps: []string{"Build pages", "Groups"}, subs: []string{"1–9 pick build pages", "1–9 recall groups"},

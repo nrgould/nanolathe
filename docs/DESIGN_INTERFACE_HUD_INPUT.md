@@ -3993,6 +3993,55 @@ candidate anchors. `TestDragBuildGap`, `TestCommandDragWheelSetsBuildGap` and
 scrolling, the Shift wheel, the gap keys and their rebinding, the bound and
 the released row.
 
+**X line build (requested input policy, 2026-12-05).** The TA Zero patch's
+X placement is available as a mode of the build drag, after its traced event
+contract ([TA Zero engine, X placement](../research/extensions/ta-zero-engine.md#x-placement-established-shipped-contract)).
+It is host input in every gameplay mode: it only sends ordinary build
+commands. `presentation.lineBuild`, default on and normalized as a low-bit
+toggle, enables it; the Nanolathe controls screen shows it on its Mouse tab
+below *Group build* (*X line build*). Off, X stays retail's On/off key.
+
+With the Enhanced renderer, a structure armed and the pointer over the
+viewport, holding the physical X key (Ctrl up) opens the gesture, with or
+without Shift; no press is needed. While a structure is armed the leading
+plain `x`/`X` token is claimed before the key map and the palette, so X does
+not toggle On/off and its key repeat does not end the gesture. Then:
+
+* With no segment, the preview is the one site a press would start at, or,
+  over a unit the ordinary picker finds (any owner), the ring around it. A
+  press over a unit queues the ring; elsewhere it starts a segment and queues
+  nothing.
+* With a segment, moving the pointer redraws the row from its start; the
+  button need not stay down. The next press queues the row and starts the
+  next segment where it ended, leaving out that joint site, which the row
+  just queued (a second queued click there would toggle it off).
+* Right press drops the segment; X up abandons whatever is not queued and
+  leaves the structure armed; Escape cancels the placement; another key
+  ends the gesture and runs as its own command. Left release does nothing,
+  as in the patch.
+
+Every site goes out as a Shift click would: queued and appended, and, over
+the builder's own queued build of the product, the cancelling toggle above.
+Validation, reservations, the preview and the shared gap (wheel, `[` `]`,
+0 to 16, shown as `gap N`) are the build drag's. A ring uses the patch's
+surround table in cells: the unit's footprint widened by the gap on every
+side, runs top, right, bottom and left, with the patch's FullRings extra
+site on an edge whose length the product does not divide, for products under
+three cells; the gap adds no space between ring neighbours.
+
+Departures from the patch, all host policy: a row uses the build drag's row
+geometry rather than the patch's line rasteriser; the gap reaches 16 rather
+than 10 and steps on `[` `]` rather than Page Up/Down (which keep their build
+page actions); the patch's 2×2 reordering is not reproduced; the joint is
+not repeated; a site overlapping an earlier accepted site of the same
+gesture is red; X is the physical key and is not rebindable, like the Zero
+selection filter keys. Online, any build gesture's sites (rows, grids, lines
+and rings) go out through the group outbox, sixteen per host step once more
+than sixteen are waiting (§3.13 "Group build pages"), and cancellation is
+off while it drains. `TestDragBuildRing`, `TestLineBuildSegments`,
+`TestLineBuildRingAroundUnit` and `TestLineBuildKeyClaim` lock the ring
+geometry, the segment and joint rules, the ring press and the key claim.
+
 **Cancelling queued sites with a Shift row (requested input policy,
 2026-09-28).** A player sweeps a row over queued sites to take them off, as
 the community line tool allows. The retail basis is the click: a queued
@@ -4003,8 +4052,9 @@ does not compare products [07 R-P0-11 §6]. The community X line generator
 feeds every candidate through that ordinary click with queue semantics forced
 on ([TA Zero engine, X placement](../research/extensions/ta-zero-engine.md#x-placement-established-shipped-contract)),
 so its line toggles queued sites off. That the line therefore removes them is
-an inference from those two established contracts. Nanolathe does not
-reproduce the X gesture; this rule gives the drag row the click's result.
+an inference from those two established contracts. This rule gives the drag
+row the click's result; the X line build below reproduces the X gesture
+itself and sends its sites the same way.
 
 While Shift is held, each row site that placement accepts is matched, in row
 order, the way that click would be matched: against the drag builder's

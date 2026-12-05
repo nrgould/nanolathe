@@ -1404,6 +1404,11 @@ func (b *battleSession) viewerStep(delta float64, cl *client.Client) {
 		if !unitInfoAtFrameStart && !tokenClaimed {
 			tokenClaimed = b.serviceZeroDragKey(in)
 		}
+		// X held with a structure armed is the line build, not On/off, and
+		// its key repeat leaves the gesture running (battle_line_build.go).
+		if !unitInfoAtFrameStart && !tokenClaimed && b.serviceLineBuildKey(in) {
+			tokenClaimed, gapKeyClaimed = true, true
+		}
 		// The player's key map rewrites the token everything below reads
 		// (keymap.go, DESIGN_INTERFACE_HUD_INPUT §3.6 "Rebinding").
 		if !tokenClaimed {
