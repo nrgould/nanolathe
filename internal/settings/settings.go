@@ -795,6 +795,11 @@ type Presentation struct {
 	// FactoryHundredBatch enables Ctrl+Shift batches of 100 factory products.
 	// Alt keeps its batch of 20, and stockpile buttons keep their own counts.
 	FactoryHundredBatch int `json:"factoryHundredBatch"`
+	// GroupBuildPage keeps the build page up for a selection of one factory
+	// or stockpile type and sends each click to every selected unit
+	// (DESIGN_INTERFACE_HUD_INPUT §3.13). Default on; zero restores retail's
+	// generic page for a multiple selection.
+	GroupBuildPage int `json:"groupBuildPage"`
 	// DoubleClickSelection enables the community patch's on-screen same-type
 	// selection for a native left- or right-double-click record.
 	DoubleClickSelection int `json:"doubleClickSelection"`
@@ -915,7 +920,7 @@ func DefaultPresentation() Presentation {
 		Renderer: "modern", FPS: 60, ExpandedSidebar: 1, SidebarOrders: 1, BuildMenuPageSize: -1, GroupNumbers: 1, Arrival: 1, PlacementWeaponRanges: 1, ShowRanges: -1,
 		ZoomStyle: ZoomSmooth, ZoomLockPercent: ZoomLockDefaultPercent, StrategicIconStyle: StrategicIconsModern,
 		RadarDots:     RadarDotsVisible,
-		MexSnapRadius: -1, WreckSnapRadius: -1, BuildRotateKey: "/", ClickSnapOverrideKey: "alt", BuildRotationOverlay: 1, BuildDrag: 1,
+		MexSnapRadius: -1, WreckSnapRadius: -1, BuildRotateKey: "/", ClickSnapOverrideKey: "alt", BuildRotationOverlay: 1, BuildDrag: 1, GroupBuildPage: 1,
 		WaterSurface: DefaultEffectSwitch, WaterMotion: DefaultEffectSwitch, WaterFoam: DefaultEffectSwitch, HovercraftLandWash: DefaultEffectSwitch, WaterReflections: DefaultEffectSwitch,
 		ModelLight: DefaultEffectSwitch, GroundLight: DefaultEffectSwitch, GroundLightStrength: DefaultEffectStrength,
 		WeaponGlowStrength: DefaultEffectStrength, ExplosionGlowStrength: DefaultEffectStrength, NanoGlowStrength: DefaultEffectStrength,
@@ -991,7 +996,7 @@ func (p *Presentation) Normalize() {
 	if p.CommunitySelection < 0 || p.CommunitySelection > 2 {
 		p.CommunitySelection = 0
 	}
-	for _, value := range []*int{&p.FactoryHundredBatch, &p.DoubleClickSelection, &p.CommunityCounters, &p.ReloadBars, &p.VeteranLabels, &p.GroupNumbers, &p.AlliedResources, &p.WeatherReport, &p.BuildRotationOverlay, &p.QueuedOrderDrag, &p.BuildDrag, &p.BuildRadial, &p.TeamColorNanolathe, &p.VictoryCue, &p.AlliedDotSwatches} {
+	for _, value := range []*int{&p.FactoryHundredBatch, &p.GroupBuildPage, &p.DoubleClickSelection, &p.CommunityCounters, &p.ReloadBars, &p.VeteranLabels, &p.GroupNumbers, &p.AlliedResources, &p.WeatherReport, &p.BuildRotationOverlay, &p.QueuedOrderDrag, &p.BuildDrag, &p.BuildRadial, &p.TeamColorNanolathe, &p.VictoryCue, &p.AlliedDotSwatches} {
 		if *value < 0 {
 			*value = 0
 		} else {

@@ -281,7 +281,7 @@ func testSelection(us ...*units.Unit) *hud.LocalInterface {
 func composedFrame(sess *session.Session, cat *content.Catalog, local *hud.LocalInterface) *frame.Frame {
 	f := sess.Snapshot.Current()
 	if f != nil && local.ComposeSelection(f) {
-		hud.ComposeCommandPage(&f.CommandPage, f, cat, sess.CommandPageProducts)
+		hud.ComposeCommandPage(&f.CommandPage, f, cat, sess.CommandPageProducts, false)
 	}
 	return f
 }

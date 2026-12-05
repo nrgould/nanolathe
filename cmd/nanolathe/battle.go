@@ -34,6 +34,9 @@ import (
 // the integrated session (all twelve kernel phases) and the interaction state:
 // selection, order latch, and build placement.
 type battleSession struct {
+	// groupOutbox holds an online group build click's commands past the
+	// per-step budget (dispatchGroupCommand).
+	groupOutbox []session.HumanCommand
 	multiplayer *battleMultiplayer
 	// replay is this single-player battle's recording, finished at teardown
 	// (replay_record.go); playback is the replay this battle plays instead

@@ -183,12 +183,27 @@ func productQueueCountLabel(f *frame.Frame, product string) string {
 	// internal/orders models no such flag yet, and only build nodes carry a
 	// product key at all, so matching on the product is equivalent over the
 	// queues nanolathe produces today.
+	if f.Selection.Count > 1 {
+		// A group build page counts every selected unit's queue.
+		return hud.QueueCountLabel(selectedQueues(f), product)
+	}
 	for i := range f.OrderQueues {
 		if f.OrderQueues[i].Unit == f.CommandPage.Builder {
 			return hud.QueueCountLabel(f.OrderQueues[i:i+1], product)
 		}
 	}
 	return ""
+}
+
+// selectedQueues is the queue views of a group build page's units.
+func selectedQueues(f *frame.Frame) []frame.OrderQueueView {
+	queues := make([]frame.OrderQueueView, 0, f.Selection.Count)
+	for i := range f.OrderQueues {
+		if f.Selection.Contains(f.OrderQueues[i].Unit) {
+			queues = append(queues, f.OrderQueues[i])
+		}
+	}
+	return queues
 }
 
 // stockpileCountLabel is the bit-0x08 format of the count-label writer
@@ -215,7 +230,7 @@ func stockpileCountLabel(f *frame.Frame) string {
 	pending := uint32(0)
 	for i := range f.OrderQueues {
 		q := &f.OrderQueues[i]
-		if q.Unit != f.CommandPage.Builder {
+		if q.Unit != f.CommandPage.Builder && (f.Selection.Count < 2 || !f.Selection.Contains(q.Unit)) {
 			continue
 		}
 		for _, o := range q.Secondary {

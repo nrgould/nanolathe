@@ -217,7 +217,8 @@ func (b *battleSession) composeLocalInterface(f *frame.Frame, refreshPanel bool)
 	if b.sess != nil {
 		products = b.sess.CommandPageProducts
 	}
-	hud.ComposeCommandPage(&f.CommandPage, f, b.cat, products)
+	group := b.shell != nil && b.shell.presentation.GroupBuildPage&1 != 0
+	hud.ComposeCommandPage(&f.CommandPage, f, b.cat, products, group)
 	b.local.ApplyPanel(f)
 }
 

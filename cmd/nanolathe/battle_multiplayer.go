@@ -297,6 +297,7 @@ func (b *battleSession) pumpMultiplayerTicks(cl *client.Client) {
 		}
 		m.openingSent = true
 	}
+	b.drainGroupOutbox()
 	if r := b.sim; r != nil {
 		r.pending = &simRun{sess: b.sess, pump: b.multiplayer.driver.Pump}
 		return

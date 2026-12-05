@@ -72,14 +72,75 @@ func (b *battleSession) DispatchStockpileGadget(count int) error {
 	if !ok {
 		return fmt.Errorf("nanolathe: stockpile round not dispatched: no committed frame")
 	}
-	unit := f.CommandPage.Builder
-	if v, found := snapshotUnitByHandle(f, unit); !found || b.sess == nil || v.Owner != b.sess.LocalOwner {
-		unit = 0
-	}
-	if unit == 0 {
+	units := b.commandPageUnits(f)
+	if len(units) == 0 {
 		return fmt.Errorf("nanolathe: stockpile round not dispatched: the committed command page names no unit the local player owns")
 	}
-	return b.DispatchStockpile(unit, count)
+	for _, unit := range units {
+		if err := b.dispatchGroupCommand(len(units), session.HumanCommand{Kind: session.HumanStockpile, Stockpile: session.HumanStockpileCommand{Unit: unit, Count: count}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// commandPageUnits names the units a counted build-page click reaches: every
+// selected unit on a group build page (hud.GroupBuildPage), otherwise the
+// page's one builder. Only the local player's units are named.
+func (b *battleSession) commandPageUnits(f *frame.Frame) []pool.Handle {
+	if f == nil || f.CommandPage.Builder == 0 || b.sess == nil {
+		return nil
+	}
+	if f.Selection.Count < 2 {
+		if v, found := snapshotUnitByHandle(f, f.CommandPage.Builder); found && v.Owner == b.sess.LocalOwner {
+			return []pool.Handle{f.CommandPage.Builder}
+		}
+		return nil
+	}
+	units := make([]pool.Handle, 0, len(f.Selection.Handles))
+	for i := range f.Units {
+		v := &f.Units[i]
+		if v.Owner == b.sess.LocalOwner && f.Selection.Contains(v.Slot) {
+			units = append(units, v.Slot)
+		}
+	}
+	return units
+}
+
+// groupSendsPerStep bounds how many commands of one group click an online
+// battle sends in a host step. The relay ends a room that holds more than 64
+// pending commands (DESIGN_MULTIPLAYER §16.5.1 "Limits"), and a group page can
+// name more units than that; the rest wait in groupOutbox.
+const groupSendsPerStep = 16
+
+// dispatchGroupCommand sends one command of a group click of n commands.
+// Offline, and online while the click is small, it goes straight to the
+// session; a larger online click queues behind any earlier one and leaves
+// with drainGroupOutbox, a few per host step, in click order.
+func (b *battleSession) dispatchGroupCommand(n int, c session.HumanCommand) error {
+	if !b.onlineBattle() || (n <= groupSendsPerStep && len(b.groupOutbox) == 0) {
+		return b.enqueueHumanCommand(c)
+	}
+	b.groupOutbox = append(b.groupOutbox, c)
+	return nil
+}
+
+// drainGroupOutbox sends up to groupSendsPerStep queued group commands. It
+// runs once per online host step.
+func (b *battleSession) drainGroupOutbox() {
+	if b == nil || len(b.groupOutbox) == 0 {
+		return
+	}
+	n := min(groupSendsPerStep, len(b.groupOutbox))
+	for i := 0; i < n; i++ {
+		if err := b.enqueueHumanCommand(b.groupOutbox[i]); err != nil {
+			// A refused command (its unit died, the battle ended) drops the
+			// rest of the click with it.
+			b.groupOutbox = b.groupOutbox[:0]
+			return
+		}
+	}
+	b.groupOutbox = append(b.groupOutbox[:0], b.groupOutbox[n:]...)
 }
 
 // enqueueHumanCommand is the only battle-to-session mutation path. The UI
@@ -137,19 +198,22 @@ func (b *battleSession) DispatchFactoryBuildDelta(product string, count int) err
 	if !ok {
 		return fmt.Errorf("nanolathe: factory build not dispatched: no committed frame")
 	}
-	builder := f.CommandPage.Builder
 	// Counted products come from the selected unit's named GUI gadget;
 	// the actor's Builder flag is not a gate [07 R-P0-11 §1]. This also
 	// admits a building's authored mobile upgrade without changing its FBI.
-	if v, found := snapshotUnitByHandle(f, builder); !found || b.sess == nil || v.Owner != b.sess.LocalOwner {
-		builder = 0
-	}
-	if builder == 0 {
+	// A group page adds the count to every selected unit's own queue.
+	builders := b.commandPageUnits(f)
+	if len(builders) == 0 {
 		return fmt.Errorf("nanolathe: factory build not dispatched: the committed command page names no unit the local player owns")
 	}
-	return b.enqueueHumanCommand(session.HumanCommand{Kind: session.HumanFactoryBuild, FactoryBuild: session.HumanFactoryBuildCommand{
-		Builder: builder, Product: product, Count: count,
-	}})
+	for _, builder := range builders {
+		if err := b.dispatchGroupCommand(len(builders), session.HumanCommand{Kind: session.HumanFactoryBuild, FactoryBuild: session.HumanFactoryBuildCommand{
+			Builder: builder, Product: product, Count: count,
+		}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DispatchOrderCommand submits a picked, typed order payload. The command

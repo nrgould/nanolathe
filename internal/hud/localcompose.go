@@ -79,8 +79,9 @@ func (l *LocalInterface) ComposeSelection(f *frame.Frame) bool {
 // it is, owns the page. products answers the bound construction rule's
 // complete product membership for a builder definition
 // (session.CommandPageProducts); cat is the battle's compiled catalog, the
-// immutable definitions the publisher used to read.
-func ComposeCommandPage(dst *frame.CommandPageView, f *frame.Frame, cat *content.Catalog, products func(builder string) []string) {
+// immutable definitions the publisher used to read. group admits a group
+// build page (GroupBuildPage).
+func ComposeCommandPage(dst *frame.CommandPageView, f *frame.Frame, cat *content.Catalog, products func(builder string) []string, group bool) {
 	if dst == nil {
 		return
 	}
@@ -90,7 +91,10 @@ func ComposeCommandPage(dst *frame.CommandPageView, f *frame.Frame, cat *content
 		AllowedProducts:   nil,
 	}
 	foldSelectionAggregate(dst, f, cat)
-	if f == nil || cat == nil || f.Selection.Count != 1 || f.Selection.Primary == 0 {
+	if f == nil || cat == nil || f.Selection.Primary == 0 {
+		return
+	}
+	if f.Selection.Count != 1 && (!group || !GroupBuildPage(f, cat)) {
 		return
 	}
 	var page *frame.UnitView
@@ -141,6 +145,15 @@ func ComposeCommandPage(dst *frame.CommandPageView, f *frame.Frame, cat *content
 	// The held-round byte the MAKENUKE/MAKEANTI toy prints; the pending half
 	// of the label comes from the committed order queues [07 R-P0-11 §2].
 	dst.Stockpile = page.StockpileRounds
+	if f.Selection.Count > 1 {
+		// A group page's toy holds the whole group's rounds.
+		dst.Stockpile = 0
+		for i := range f.Units {
+			if f.Selection.Contains(f.Units[i].Slot) {
+				dst.Stockpile += f.Units[i].StockpileRounds
+			}
+		}
+	}
 	// A page window with no CANBUILD list behind it publishes no products;
 	// its authored toys are its own. Only a unit that authors a build menu has
 	// product membership to place.
@@ -172,6 +185,48 @@ func ComposeCommandPage(dst *frame.CommandPageView, f *frame.Frame, cat *content
 		}
 		dst.ProductKeys = append(dst.ProductKeys, placement.Product)
 	}
+}
+
+// GroupBuildPage reports whether a multiple selection keeps a build page:
+// every selected unit is the local player's, all share one definition, and
+// that definition authors a page and is a structure or not a builder — a
+// factory, a nuke or anti-nuke silo, or a mobile stockpile launcher. Retail
+// opens the generic page for any multiple selection [07 R-HUD-03 §6]; the
+// group page is Nanolathe host input policy (DESIGN_INTERFACE_HUD_INPUT §3.13,
+// "Group build pages"). Mobile constructors stay excluded, since a site
+// placement names one builder.
+//
+// A group page is exactly a command page with a Builder and Selection.Count
+// above one; nothing else composes that pair.
+func GroupBuildPage(f *frame.Frame, cat *content.Catalog) bool {
+	if f == nil || cat == nil || f.Selection.Count < 2 || f.Selection.Primary == 0 {
+		return false
+	}
+	var name string
+	seen := uint16(0)
+	for i := range f.Units {
+		v := &f.Units[i]
+		if !f.Selection.Contains(v.Slot) {
+			continue
+		}
+		if v.Owner != f.Selection.LocalPlayer {
+			return false
+		}
+		if seen == 0 {
+			name = content.CanonicalKey(v.DefName)
+		} else if content.CanonicalKey(v.DefName) != name {
+			return false
+		}
+		seen++
+	}
+	if seen != f.Selection.Count {
+		return false
+	}
+	def, ok := cat.Unit(name)
+	if !ok || def == nil || BuilderPageCount(def) == 0 {
+		return false
+	}
+	return def.BMCode == 0 || !def.Builder
 }
 
 func containsCanonicalProduct(products []string, candidate string) bool {

@@ -4386,6 +4386,34 @@ counts, persistence and preset refusal.
 in a structure factory's menu: Ctrl+Shift gives 5 under default preferences,
 and +100 and −100 once the Community preset is applied.
 
+**Group build pages (requested input policy, 2026-12-05).**
+`presentation.groupBuildPage`, default on and normalized as a low-bit
+boolean, keeps a build page up for a multiple selection. Retail opens the
+side's generic page for any selection of more than one unit and names no page
+owner [07 R-HUD-03 §6]. With the preference on, `hud.GroupBuildPage` admits a
+selection whose units are all the local player's and share one definition
+that authors a page and is a structure (`bmcode` 0) or not a builder:
+factories, nuke and anti-nuke silos, and the mobile stockpile launchers.
+Mobile constructors stay on the generic page, since a site placement names
+one builder. The page is composed exactly as the first selected unit's own
+page, so its page number, products and greying are that unit's; a group page
+is a command page with a `Builder` and a selection count above one, a pair
+nothing else composes. Each counted click, a stockpile toy's included, sends
+the ordinary signed `FactoryBuild` or `Stockpile` command to every selected
+unit (`commandPageUnits`), so each one adds the count to its own queue or
+subtracts it, and a busy factory keeps what it was building
+[07 R-P0-11 §1]. Product captions and the toy's "held +pending" sum the
+group's queues and held rounds. Online, a click of more than 16 commands
+leaves 16 per host step in click order (`groupOutbox`), because the relay
+ends a room that holds more than 64 pending commands
+([DESIGN_MULTIPLAYER §16.5.1](DESIGN_MULTIPLAYER.md#1651-transport-and-admission-contract)).
+The commands are ordinary seat commands, so no rule, RNG stream or wire
+schema changes and the policy applies in every gameplay mode; turning the
+preference off restores retail's page. The Nanolathe screen's Controls page
+exposes it on its Mouse tab, below *Factory ×100* (*Group build*). `TestComposeGroupBuildPage` locks
+admission and the summed rounds, `TestGroupBuildPageSendsEveryFactory` the
+fan-out and the preference, and `TestGroupOutboxDrainsInOrder` the pacing.
+
 With `doubleClickSelection` enabled, a platform-classified left or right double-click
 strictly inside the battle viewport and over an own unit replaces the selection
 with the on-screen selectable own units whose committed numeric definition ID
