@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -128,7 +129,8 @@ func (s *nlScreen) updateControls(in screenkit.Input) bool {
 				s.capture = nlCapture{}
 				return true
 			}
-			ctrl := ebiten.IsKeyPressed(ebiten.KeyControl)
+			// On macOS Cmd is Ctrl, as in battle (ebitenapp applyInput).
+			ctrl := ebiten.IsKeyPressed(ebiten.KeyControl) || runtime.GOOS == "darwin" && ebiten.IsKeyPressed(ebiten.KeyMeta)
 			shift := ebiten.IsKeyPressed(ebiten.KeyShift)
 			chord, ok := keyCaptureChord(k, ctrl, shift)
 			if !ok {

@@ -146,6 +146,15 @@ func applyInputWith(in *input.State, sample sampledInput, clicks *doubleClickRec
 	if in == nil || in.Mouse == nil || in.Kbd == nil {
 		return
 	}
+	if sample.command {
+		// On macOS Cmd stands in for Ctrl, as Mac ports of PC games do:
+		// Cmd+1 assigns a group, Cmd+Z selects a type and Cmd+Shift-click
+		// queues 100, while Ctrl keeps working. Mission Control may own
+		// Ctrl+digit and Ctrl+arrow there. The menu still takes Cmd+Q and
+		// Cmd+H before the game sees them (DESIGN_INTERFACE_HUD_INPUT C4).
+		sample.modifiers.Ctrl = true
+		sample.keys[input.KeyCtrl] = true
+	}
 	in.ShortcutTokenMode = true
 	in.ShortcutToken = input.Token{}
 	in.DroppedPaths = sample.dropped
@@ -158,9 +167,6 @@ func applyInputWith(in *input.State, sample sampledInput, clicks *doubleClickRec
 	for key := input.Key(1); key < input.KeyCount; key++ {
 		wasHeld := k.KeyHeld(key)
 		down := sample.keys[key]
-		if sample.command && key != input.KeyV && key != input.KeyShift && key != input.KeyCtrl && key != input.KeyAlt {
-			down = false
-		}
 		k.SetKey(key, down)
 		switch {
 		case down && !wasHeld:
@@ -255,15 +261,9 @@ func applyInputWith(in *input.State, sample sampledInput, clicks *doubleClickRec
 	}
 }
 
-// Cmd+V is a host alias for the retail Ctrl+V token, not a Ctrl held-state
-// alias. Other Cmd combinations produce no game keyboard tokens.
+// sampledKeyToken translates one key-down. Cmd has already become Ctrl, so
+// Cmd+V is the retail Ctrl+V paste token.
 func sampledKeyToken(key input.Key, sample sampledInput) (input.Token, bool) {
-	if sample.command {
-		if key == input.KeyV && !sample.modifiers.Alt {
-			return input.Token{Kind: input.TokenEdit, Key: input.KeyV, Ctrl: true}, true
-		}
-		return input.Token{}, false
-	}
 	return translatedKeyToken(key, sample.modifiers)
 }
 

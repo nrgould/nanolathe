@@ -1827,9 +1827,15 @@ the standard library reaches, so they run the session's clipboard program:
 `wl-paste` under Wayland, then `xclip` or `xsel` under X11. A read keeps at
 most 64 KiB and waits at most about a second across the programs it tries; a
 missing program, a failure or `xsel`'s empty output (which cannot be told
-from no text) reads as unavailable. Cmd+V is an authorized host shortcut alias
-in both gameplay modes, with no synthetic Ctrl held state and no other Cmd
-shortcuts translated into game keyboard tokens. The host removes any companion V character from paste.
+from no text) reads as unavailable. On macOS Cmd is a host alias for Ctrl in
+every gameplay mode (requested input policy, 2026-12-05): the adapter sets
+Ctrl's held state, Cmd chords become their Ctrl tokens (Cmd+V the paste,
+Cmd+1 the group assignment, Cmd+Z the same-type selection) and Cmd-clicks
+carry Ctrl, as Mac ports of PC games commonly do, because Mission Control may
+own Ctrl+digit and Ctrl+arrow. Ctrl keeps working. Cmd adds no characters,
+and the application menu still takes Cmd+Q, Cmd+H and Ctrl+Cmd+F before the
+game sees them. `TestCommandActsAsControl` locks the alias. The host removes
+any companion V character from paste.
 
 The portable text boundary currently accepts ASCII bytes unchanged, including
 control bytes, and stops at the first NUL. It rejects an entire non-ASCII payload
