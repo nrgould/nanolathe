@@ -5176,7 +5176,14 @@ At the end the host prints one line to standard error: how the match ended,
 its duration and ticks, the average and worst ticks per second, the relay
 round trip and order latency (median and 95th percentile over the match),
 the connection's traffic in and out (bytes and messages) and the stalls.
-All of these are host timings; nothing reaches the simulation.
+Every ten seconds of the match it also prints a timing line, so a log
+shows which machine slowed a match and when: the room's speed, ticks per
+second and stalls over those ten seconds; this machine's pump time per tick
+beside the tick budget at that speed, and its longest pump; the presented
+frame rate; the live unit count; the Go heap and GC pauses; and, from the
+relay's report, how far each seat fell behind and how long the relay held
+the match for it. All of these are host timings; nothing reaches the
+simulation.
 
 ### Replays
 

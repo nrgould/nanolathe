@@ -276,7 +276,7 @@ func (b *battleSession) pumpMultiplayerTicks(cl *client.Client) {
 	}
 	if r := b.sim; r != nil && r.pumped {
 		r.pumped = false
-		b.finishMultiplayerPump(cl, r.pumpAdvanced, r.pumpErr)
+		b.finishMultiplayerPump(cl, r.pumpAdvanced, r.pumpErr, r.lastRun)
 		r.pumpAdvanced, r.pumpErr = false, nil
 		if b.multiplayer.failure != nil {
 			return
@@ -302,15 +302,20 @@ func (b *battleSession) pumpMultiplayerTicks(cl *client.Client) {
 		r.pending = &simRun{sess: b.sess, pump: b.multiplayer.driver.Pump}
 		return
 	}
+	started := time.Now()
 	advanced, err := b.multiplayer.driver.Pump()
-	b.finishMultiplayerPump(cl, advanced, err)
+	b.finishMultiplayerPump(cl, advanced, err, time.Since(started))
 }
 
 // finishMultiplayerPump is the game goroutine's part of a pump, with the
 // session quiescent: the network statistics, rejected local commands, a
-// transport failure, and the bookkeeping of a pump that ran ticks.
-func (b *battleSession) finishMultiplayerPump(cl *client.Client, advanced bool, err error) {
-	b.multiplayer.net.observe(b.sess, time.Now())
+// transport failure, and the bookkeeping of a pump that ran ticks. elapsed is
+// the pump's wall time, wherever it ran.
+func (b *battleSession) finishMultiplayerPump(cl *client.Client, advanced bool, err error, elapsed time.Duration) {
+	now := time.Now()
+	b.multiplayer.net.noteSimulation(elapsed)
+	b.multiplayer.net.observe(b.sess, now)
+	b.logOnlineTiming(now)
 	for _, receipt := range b.sess.DrainCommandReceipts() {
 		if receipt.Stamp.Seat == b.sess.LocalOwner && receipt.Outcome == session.CommandRejected {
 			b.onlineNotice(receipt.Diagnostic)

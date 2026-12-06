@@ -255,7 +255,7 @@ func (b *battleSession) stopSimulation(cl *client.Client) {
 		// before the goroutine goes.
 		r.pumped = false
 		if b.multiplayer != nil && b.multiplayer.failure == nil {
-			b.finishMultiplayerPump(cl, r.pumpAdvanced, r.pumpErr)
+			b.finishMultiplayerPump(cl, r.pumpAdvanced, r.pumpErr, r.lastRun)
 		}
 	}
 	if b.sim.timing != nil && b.sess != nil {

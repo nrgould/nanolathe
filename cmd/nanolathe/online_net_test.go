@@ -571,3 +571,48 @@ func TestOnlineNetSeatNames(t *testing.T) {
 		}
 	}
 }
+
+// The periodic timing line reports this machine's pump cost per tick against
+// the budget at the room's speed, and charges the time the relay held the
+// match to the seat it waited for; each line covers only its own period.
+func TestOnlineNetTimingLine(t *testing.T) {
+	sess := netTestSession()
+	n, c := reportingStats(t, []relay.HostedSeatProgress{
+		{Playing: true, Acked: 1240},
+		{Playing: true, Acked: 1210},
+	})
+	mem := func() onlineTimingMemory { return onlineTimingMemory{heap: 3 << 20, sys: 8 << 20, gcs: 4} }
+	start := time.Unix(1000, 0)
+	sess.Clock.GlobalTick = 1
+	n.observe(sess, start)
+	if _, ok := n.timingLine(sess, start, 20, 60, mem); ok {
+		t.Fatal("the first call opens a period and reports nothing")
+	}
+	for i := 1; i <= 300; i++ {
+		at := start.Add(time.Duration(i) * onlineTimingEvery / 300)
+		n.noteSimulation(8 * time.Millisecond)
+		sess.Clock.GlobalTick = uint32(1 + 2*i)
+		n.observe(sess, at)
+		if i == 150 {
+			c.progress.Seats[1].Acked = 1239
+		}
+	}
+	at := start.Add(onlineTimingEvery)
+	line, ok := n.timingLine(sess, at, 20, 60, mem)
+	if !ok {
+		t.Fatal("no line after a full period")
+	}
+	for _, want := range []string{"tick 601, speed 20: 60.0 ticks/s", "sim 4.0 ms/tick of 16.7, longest pump 8 ms", "60 fps", "Player 1 (You) behind up to 0, held 0.0 s", "Player 2 behind up to 30, held 5.0 s"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("timing line %q lacks %q", line, want)
+		}
+	}
+	n.observe(sess, at.Add(time.Second))
+	if _, ok := n.timingLine(sess, at.Add(time.Second), 20, 60, mem); ok {
+		t.Fatal("a line before the next period is due")
+	}
+	line, _ = n.timingLine(sess, at.Add(onlineTimingEvery), 20, 60, mem)
+	if !strings.Contains(line, "Player 2 behind up to 1, held 0.0 s") || strings.Contains(line, "sim ") {
+		t.Fatalf("the next period repeats the last one: %q", line)
+	}
+}
