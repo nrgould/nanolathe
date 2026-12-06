@@ -140,7 +140,7 @@ func groundPickupHandler(u *units.Unit, n *Node, satisfied uint32, tick uint32) 
 	}
 	switch n.Phase {
 	case 0:
-		if u.Def == nil || !u.Def.CanMove || !u.Def.CanLoad {
+		if u.Def == nil || !hasLiveMover(u) || !u.Def.CanLoad {
 			return 7 // *cancel-all*: no live mover, or no `canload` [04 R-AIR-01 §9]
 		}
 		if int32(transportFootprintX(target)) > transportSizeByte(u) {
@@ -210,7 +210,7 @@ func groundUnloadHandler(u *units.Unit, n *Node, satisfied uint32, tick uint32) 
 	}
 	switch n.Phase {
 	case 0:
-		if u.Def == nil || !u.Def.CanMove || !u.Def.CanLoad {
+		if u.Def == nil || !hasLiveMover(u) || !u.Def.CanLoad {
 			return 7
 		}
 		if len(u.Attachment.Cargo) == 0 {

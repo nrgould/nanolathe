@@ -40,7 +40,7 @@ func TestCleanupStopBuildingClearsPhysicalArguments(t *testing.T) {
 // count. Inspect the entry before it runs [04 R-CB-01 §2][04 R-UNIT-06 §3].
 func TestTransportDropHasOneLogicalArgumentAndFourPhysicalCells(t *testing.T) {
 	_, carrier, cargo, _ := transportFixture(t,
-		&content.UnitDef{UnitName: "carrier", CanMove: true, CanLoad: true, MaxDamage: 100},
+		&content.UnitDef{UnitName: "carrier", BMCode: 1, CanMove: true, CanLoad: true, MaxDamage: 100},
 		&content.UnitDef{UnitName: "cargo", MaxDamage: 50})
 	scriptUnit, vm := cbUnit(cbProgram("TransportDrop"))
 	carrier.ScriptState = scriptUnit.ScriptState

@@ -154,7 +154,7 @@ func TestAirTransportDescriptorsHandOffRatherThanAttachInPlace(t *testing.T) {
 // event 12 right after, and phase 4 completes only once the script has done the
 // attachment.
 func TestGroundPickupFiresTransportPickupAndEvent12(t *testing.T) {
-	carrierDef := &content.UnitDef{UnitName: "armmship", CanLoad: true, CanMove: true, TransportSize: 10, FootprintX: 3, FootprintZ: 3, MaxDamage: 100}
+	carrierDef := &content.UnitDef{UnitName: "armmship", BMCode: 1, CanLoad: true, CanMove: true, TransportSize: 10, FootprintX: 3, FootprintZ: 3, MaxDamage: 100}
 	cargoDef := &content.UnitDef{UnitName: "armpw", CanMove: true, FootprintX: 1, FootprintZ: 1, MaxDamage: 50}
 	w, carrier, cargo, kinds := transportFixture(t, carrierDef, cargoDef)
 	q := QueueForUnit(carrier)
@@ -202,7 +202,7 @@ func TestGroundPickupFiresTransportPickupAndEvent12(t *testing.T) {
 // air twin's `too heavy`, and that difference is the contract — and the entry
 // gate's `Transport mission failed` on a null target.
 func TestGroundPickupSizeGateAndEntryGate(t *testing.T) {
-	carrierDef := &content.UnitDef{UnitName: "armmship", CanLoad: true, CanMove: true, TransportSize: 1, FootprintX: 3, FootprintZ: 3, MaxDamage: 100}
+	carrierDef := &content.UnitDef{UnitName: "armmship", BMCode: 1, CanLoad: true, CanMove: true, TransportSize: 1, FootprintX: 3, FootprintZ: 3, MaxDamage: 100}
 	cargoDef := &content.UnitDef{UnitName: "armbull", CanMove: true, FootprintX: 5, FootprintZ: 5, MaxDamage: 50}
 	w, carrier, cargo, kinds := transportFixture(t, carrierDef, cargoDef)
 	q := QueueForUnit(carrier)
@@ -234,7 +234,7 @@ func TestGroundPickupSizeGateAndEntryGate(t *testing.T) {
 // half, both truncated to whole world units; and phase 2 emits notification
 // event 13 as soon as the cargo's carrier reference is no longer this carrier.
 func TestGroundUnloadPacksTheDropPointAndEmitsEvent13(t *testing.T) {
-	carrierDef := &content.UnitDef{UnitName: "armmship", CanLoad: true, CanMove: true, TransportSize: 10, FootprintX: 3, FootprintZ: 3, MaxDamage: 100}
+	carrierDef := &content.UnitDef{UnitName: "armmship", BMCode: 1, CanLoad: true, CanMove: true, TransportSize: 10, FootprintX: 3, FootprintZ: 3, MaxDamage: 100}
 	cargoDef := &content.UnitDef{UnitName: "armpw", CanMove: true, FootprintX: 1, FootprintZ: 1, MaxDamage: 50}
 	w, carrier, cargo, kinds := transportFixture(t, carrierDef, cargoDef)
 	cargo.Attachment.Carrier = carrier.Handle
@@ -327,7 +327,7 @@ func TestTransportLanding(t *testing.T) {
 // *hold*; clear → *advance*. It is the engine half of the sea/hover transport
 // handshake: the script raises `BUSY` while it animates the attach or the drop.
 func TestGroundTransportShortMoveHoldsOnTheScriptsBusyLevel(t *testing.T) {
-	carrierDef := &content.UnitDef{UnitName: "armmship", CanLoad: true, CanMove: true, TransportSize: 10, FootprintX: 3, FootprintZ: 3, MaxDamage: 100}
+	carrierDef := &content.UnitDef{UnitName: "armmship", BMCode: 1, CanLoad: true, CanMove: true, TransportSize: 10, FootprintX: 3, FootprintZ: 3, MaxDamage: 100}
 	cargoDef := &content.UnitDef{UnitName: "armpw", CanMove: true, FootprintX: 1, FootprintZ: 1, MaxDamage: 50}
 	_, carrier, cargo, _ := transportFixture(t, carrierDef, cargoDef)
 
@@ -401,5 +401,32 @@ func TestPackedDropPointAddsRatherThanOrs(t *testing.T) {
 	n.GoalZ = numeric.Fixed(-1 * 65536)
 	if got, want := packedDropPoint(n), int32(300<<16)+int32(-1); got != want {
 		t.Fatalf("packed drop point with negative Z = %#x, want the borrow %#x [04 R-AIR-01 §10]", got, want)
+	}
+}
+
+// TestGroundTransportPhaseZeroTestsTheLiveMoverNotCanMove locks phase 0 of
+// `Ground_Pickup` and `Ground_Unload`: "require a live mover (else 7) and the
+// carrier definition's `canload` bit" [04 R-AIR-01 §9]. A live mover is the
+// unit's mover reference, which retail allocates for bmcode 1 [08 R-AI-03 §7.4],
+// not the authored `canmove` key. Stationary boom carriers author `canload`
+// and bmcode 1 without `canmove`; reading `canmove` cancelled every load they
+// were given.
+func TestGroundTransportPhaseZeroTestsTheLiveMoverNotCanMove(t *testing.T) {
+	cargoDef := &content.UnitDef{UnitName: "armpw", BMCode: 1, CanMove: true, FootprintX: 1, FootprintZ: 1, MaxDamage: 50}
+	boom := &content.UnitDef{UnitName: "boom", BMCode: 1, CanLoad: true, TransportSize: 10, FootprintX: 6, FootprintZ: 6, MaxDamage: 100}
+	_, carrier, cargo, _ := transportFixture(t, boom, cargoDef)
+	if code := groundPickupHandler(carrier, &Node{Owner: carrier.Handle, Target: cargo.Handle, Deadline: -1}, 0, 1); code != 1 {
+		t.Fatalf("Ground_Pickup phase 0 on a bmcode-1 carrier without canmove gave %d, want 1 [04 R-AIR-01 §9]", code)
+	}
+	carrier.Attachment.Cargo = []pool.Handle{cargo.Handle}
+	cargo.Attachment.Carrier = carrier.Handle
+	if code := groundUnloadHandler(carrier, &Node{Owner: carrier.Handle, Deadline: -1}, 0, 1); code != 1 {
+		t.Fatalf("Ground_Unload phase 0 on a bmcode-1 carrier without canmove gave %d, want 1 [04 R-AIR-01 §9]", code)
+	}
+
+	building := &content.UnitDef{UnitName: "pad", BMCode: 0, CanMove: true, CanLoad: true, TransportSize: 10, FootprintX: 3, FootprintZ: 3, MaxDamage: 100}
+	_, pad, cargo2, _ := transportFixture(t, building, cargoDef)
+	if code := groundPickupHandler(pad, &Node{Owner: pad.Handle, Target: cargo2.Handle, Deadline: -1}, 0, 1); code != 7 {
+		t.Fatalf("Ground_Pickup phase 0 on a moverless carrier gave %d, want cancel-all 7 [04 R-AIR-01 §9]", code)
 	}
 }
