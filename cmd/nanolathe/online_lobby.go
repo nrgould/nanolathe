@@ -149,6 +149,12 @@ func (g *gameShell) onlineSideCount() int {
 // isHost reports whether this seat created the room.
 func (r *onlineRoomState) isHost() bool { return r.lobby != nil && r.lobby.Seat() == 0 }
 
+// spectating reports a room joined as a spectator, which holds no seat
+// (DESIGN_MULTIPLAYER §16.9).
+func (r *onlineRoomState) spectating() bool {
+	return r.lobby != nil && r.lobby.Seat() >= relay.HostedMaxSeats
+}
+
 // presentSeats are the seats present now, in ascending seat order.
 func (r *onlineRoomState) presentSeats() []int {
 	var seats []int
@@ -469,6 +475,10 @@ func (g *gameShell) pollOnlineLobby() {
 		return
 	}
 	if state.Started {
+		if r.spectating() {
+			g.startOnlineSpectating(state)
+			return
+		}
 		g.startOnlineBattle(state)
 		return
 	}
@@ -528,6 +538,9 @@ func (g *gameShell) pollOnlineLobby() {
 			changed = true
 		default:
 		}
+	}
+	if r.spectating() && g.prepareOnlineSpectator() {
+		changed = true
 	}
 	if changed {
 		g.refreshOnlineLobby()
@@ -652,9 +665,12 @@ func (g *gameShell) refreshOnlineLobby() {
 	if r.ready {
 		ready = "Not ready"
 	}
-	p.SetText(lobbyReady, ready)
 	block := g.onlineLobbyBlock()
-	retailGreyGadget(p.Window, lobbyReady, !r.ready && (r.readyJob != nil || block != ""))
+	if r.spectating() {
+		ready = "Spectating"
+	}
+	p.SetText(lobbyReady, ready)
+	retailGreyGadget(p.Window, lobbyReady, r.spectating() || !r.ready && (r.readyJob != nil || block != ""))
 	retailGreyGadget(p.Window, "Start", !g.onlineCanStart())
 	g.setOnlineLobbyStatus(g.onlineLobbyStatus(block))
 }
@@ -999,6 +1015,14 @@ func (g *gameShell) onlineLobbyStatus(block string) string {
 	switch {
 	case r.mapMissing || len(r.content.missing) > 0:
 		return block
+	case r.spectating():
+		switch {
+		case r.readyErr != nil:
+			return "Your copy of the game could not be prepared: " + onlineRefusalText(r.readyErr)
+		case block != "" && block != "Waiting for another player.":
+			return block
+		}
+		return "You are spectating. You watch from the start, once the host starts the game."
 	case r.state.Mismatch && len(r.content.different) > 0:
 		return roomDifferentText(r.content.different) + " That is why your games compute differently."
 	case r.state.Mismatch:
@@ -1078,7 +1102,9 @@ func (g *gameShell) activateOnlineLobbyGadget(name string) bool {
 	set := r.settings
 	switch name {
 	case lobbyReady:
-		g.setOnlineReady(!r.ready)
+		if !r.spectating() {
+			g.setOnlineReady(!r.ready)
+		}
 		return true
 	case lobbyCopy:
 		g.copyOnlineCode()

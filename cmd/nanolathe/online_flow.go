@@ -22,6 +22,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/netproto"
 	"github.com/nanolathe-gg/nanolathe/internal/platform/ebitenapp"
 	"github.com/nanolathe-gg/nanolathe/internal/relay"
+	"github.com/nanolathe-gg/nanolathe/internal/replay"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 	"github.com/nanolathe-gg/nanolathe/internal/settings"
 )
@@ -31,6 +32,8 @@ import (
 type onlineRelay interface {
 	Describe(ctx context.Context, address, room string, options relay.HostedDialOptions) (relay.HostedRoomDescription, error)
 	Open(ctx context.Context, address, room string, hello relay.LocalHello, config []byte, size int, options relay.HostedDialOptions) (onlineLobby, error)
+	// Spectate joins room's lobby as a spectator, with no seat (§16.9).
+	Spectate(ctx context.Context, address, room string, hello relay.LocalHello, options relay.HostedDialOptions) (onlineLobby, error)
 }
 
 // onlineLobby is one seat's room before Start (relay.HostedLobby).
@@ -71,6 +74,14 @@ func (hostedOnlineRelay) Describe(ctx context.Context, address, room string, opt
 
 func (hostedOnlineRelay) Open(ctx context.Context, address, room string, hello relay.LocalHello, config []byte, size int, options relay.HostedDialOptions) (onlineLobby, error) {
 	l, err := relay.OpenHostedLobby(ctx, address, room, hello, config, size, options)
+	if err != nil {
+		return nil, err
+	}
+	return hostedOnlineLobby{l}, nil
+}
+
+func (hostedOnlineRelay) Spectate(ctx context.Context, address, room string, hello relay.LocalHello, options relay.HostedDialOptions) (onlineLobby, error) {
+	l, err := relay.SpectateHostedRoom(ctx, address, room, hello, options)
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +131,8 @@ type onlineRoom struct {
 	options relay.HostedDialOptions
 	code    string
 	config  []byte
+	// spectate joins without a seat (§16.9).
+	spectate bool
 }
 
 type onlineJobResult struct {
@@ -320,6 +333,7 @@ func (g *gameShell) startOnlineJoin() {
 		return
 	}
 	s.phase, s.status = onlineDescribing, "Looking for game "+code+"..."
+	spectate := s.spectate
 	s.run(func(ctx context.Context) onlineJobResult {
 		ctx, cancel := context.WithTimeout(ctx, onlineDescribeTimeout)
 		defer cancel()
@@ -330,7 +344,7 @@ func (g *gameShell) startOnlineJoin() {
 		if err != nil {
 			return onlineJobResult{err: err}
 		}
-		return onlineJobResult{described: &onlineRoom{address: address, options: options, code: code, config: d.Config}}
+		return onlineJobResult{described: &onlineRoom{address: address, options: options, code: code, config: d.Config, spectate: spectate}}
 	})
 	g.refreshOnlinePanel()
 }
@@ -379,6 +393,9 @@ func (g *gameShell) adoptOnlineRoom(room onlineRoom, remounted bool) {
 	s.phase = onlineConnecting
 	if !remounted {
 		s.status = "Joining game " + room.code + "..."
+		if room.spectate {
+			s.status = "Spectating game " + room.code + "..."
+		}
 	}
 	// The name the player has now, which a content reload carried through.
 	options := room.options
@@ -397,7 +414,12 @@ func (g *gameShell) adoptOnlineRoom(room onlineRoom, remounted bool) {
 		known := onlineKnownAddons(ctx, func(known []knownAddon) bool { return roomAddonsUnknown(cs, known, base.Request().RoomContent) })
 		dial, cancel := context.WithTimeout(ctx, onlineOpenTimeout)
 		defer cancel()
-		lobby, err := onlineRelayService.Open(dial, room.address, room.code, onlineHello(1, base.Request().RuleName), nil, 0, options)
+		var lobby onlineLobby
+		if room.spectate {
+			lobby, err = onlineRelayService.Spectate(dial, room.address, room.code, onlineHello(1, base.Request().RuleName), options)
+		} else {
+			lobby, err = onlineRelayService.Open(dial, room.address, room.code, onlineHello(1, base.Request().RuleName), nil, 0, options)
+		}
 		if err != nil {
 			return onlineJobResult{err: err}
 		}
@@ -441,6 +463,7 @@ func (g *gameShell) resumeOnlineJoin(room onlineRoom) {
 		return
 	}
 	s := g.online
+	s.spectate = room.spectate
 	if err := g.showOnlineView(onlineCodeEntry); err != nil {
 		reportRetailMessageError(g.showRetailMessage(err.Error()))
 		return
@@ -598,9 +621,95 @@ func (g *gameShell) setOnlineReady(ready bool) {
 	onlineWork.Add(1)
 	go func() {
 		defer onlineWork.Done()
-		job.done <- composeOnlineReady(ctx, cs, cat, opts, base, settings, seats, slot, key, plan)
+		job.done <- composeOnlineReady(ctx, cs, cat, opts, base, settings, seats, slot, key, plan, true)
 	}()
 	g.refreshOnlineLobby()
+}
+
+// prepareOnlineSpectator composes a spectator's battle ahead of Start, once
+// every present seat is ready and their checks agree, so watching begins with
+// the players' first grant (§16.9). It composes as slot 0, as replay playback
+// composes as its recording seat: every client runs every seat (§6.6). It
+// runs no rehearsal and reports nothing; the relay starts without it. It
+// reports a composition it started.
+func (g *gameShell) prepareOnlineSpectator() bool {
+	r := &g.online.room
+	if r.readyJob != nil || r.readyErr != nil || r.state.Mismatch || g.onlineLobbyBlock() != "" {
+		return false
+	}
+	if p := r.prepared; p != nil && p.key == r.key() {
+		return false
+	}
+	present := r.presentSeats()
+	for _, i := range present {
+		if !r.state.Seats[i].Ready {
+			return false
+		}
+	}
+	return len(present) > 0 && g.startOnlineSpectatorCompose()
+}
+
+// startOnlineSpectatorCompose composes the room as it stands now for a
+// spectator, at slot 0.
+func (g *gameShell) startOnlineSpectatorCompose() bool {
+	r := &g.online.room
+	r.prepared.close()
+	r.prepared = nil
+	seats, _, _ := onlineSeatsOf(r.state, r.lobby.Seat(), r.settings.survival)
+	if len(seats) == 0 {
+		return false
+	}
+	key, base, settings, cat, cs, opts, plan := r.key(), r.base, r.settings, r.cat, g.cs, g.opts, r.content
+	ctx, cancel := context.WithCancel(context.Background())
+	job := &onlineReadyJob{cancel: cancel, done: make(chan onlineReadyResult, 1)}
+	r.readyJob = job
+	onlineWork.Add(1)
+	go func() {
+		defer onlineWork.Done()
+		job.done <- composeOnlineReady(ctx, cs, cat, opts, base, settings, seats, 0, key, plan, false)
+	}()
+	return true
+}
+
+// startOnlineSpectating enters a spectated battle once Started: with the
+// battle prepared for the room as it started, or after composing it now. The
+// relay's grants wait in the connection meanwhile; the players never wait.
+func (g *gameShell) startOnlineSpectating(state relay.HostedLobbyState) {
+	r := &g.online.room
+	r.state = state
+	if job := r.readyJob; job != nil {
+		select {
+		case result := <-job.done:
+			r.readyJob = nil
+			g.finishOnlineReady(result)
+		default:
+			return
+		}
+	}
+	if r.readyErr != nil {
+		g.leaveOnlineLobby("Your copy of the game could not be prepared: " + onlineRefusalText(r.readyErr))
+		return
+	}
+	p := r.prepared
+	if p == nil || p.key != r.key() {
+		if !g.startOnlineSpectatorCompose() {
+			g.leaveOnlineLobby("The game could not start.")
+		}
+		return
+	}
+	conn := r.lobby.Battle()
+	if conn == nil {
+		g.leaveOnlineLobby("The game could not start.")
+		return
+	}
+	r.prepared = nil
+	if err := g.enterOnlineBattle(p, conn, r.lobby.Code(), onlineHumanCount(p.config.Request())); err != nil {
+		p.close()
+		fmt.Fprintf(os.Stderr, "nanolathe: online: %v\n", err)
+		g.leaveOnlineLobby("The game could not start: " + noticeReason(err))
+		return
+	}
+	g.online = nil
 }
 
 // composeOnlineReady composes the final configuration — the base plus the
@@ -609,7 +718,7 @@ func (g *gameShell) setOnlineReady(ready bool) {
 // (§16.6, §16.7). A room that names its content composes the battle's
 // simulation from plan's mount of it (§16.8), which the prepared battle then
 // owns.
-func composeOnlineReady(ctx context.Context, cs *contentSet, cat *content.Catalog, opts Options, base session.EffectiveMatchConfig, settings onlineSettings, seats []session.OnlineSeat, slot uint8, key onlineRoomKey, plan roomContentPlan) onlineReadyResult {
+func composeOnlineReady(ctx context.Context, cs *contentSet, cat *content.Catalog, opts Options, base session.EffectiveMatchConfig, settings onlineSettings, seats []session.OnlineSeat, slot uint8, key onlineRoomKey, plan roomContentPlan, rehearse bool) onlineReadyResult {
 	frozen := onlineFrozenOf(cs, base.Request())
 	simFS, roomFS := cs.fs, io.Closer(nil)
 	fail := func(err error) onlineReadyResult {
@@ -642,9 +751,12 @@ func composeOnlineReady(ctx context.Context, cs *contentSet, cat *content.Catalo
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
-	rehearsal, err := rehearsalDigest(inputs, config)
-	if err != nil {
-		return fail(err)
+	// A spectator reports no Ready, so it runs no rehearsal (§16.9).
+	var rehearsal [32]byte
+	if rehearse {
+		if rehearsal, err = rehearsalDigest(inputs, config); err != nil {
+			return fail(err)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return fail(err)
@@ -669,7 +781,11 @@ func (g *gameShell) finishOnlineReady(result onlineReadyResult) {
 		r.readyErr = result.err
 	case result.prepared.key != r.key():
 		result.prepared.close()
-		r.notice = "The game changed while it was being checked. Choose Ready again."
+		if !r.spectating() {
+			r.notice = "The game changed while it was being checked. Choose Ready again."
+		}
+	case r.spectating():
+		r.prepared = result.prepared
 	default:
 		r.prepared = result.prepared
 		g.reportOnlineReady(result.prepared)
@@ -737,9 +853,22 @@ func (g *gameShell) enterOnlineBattle(p *onlinePrepared, conn lockstep.Client, c
 		return localMultiplayerError("battle", "a prepared online battle")
 	}
 	sess := p.sess
-	// Every online seat records the stream it executes (DESIGN_MULTIPLAYER
-	// §10); a battle that cannot be recorded keeps conn as it is.
-	conn = g.recordOnlineReplay(p, conn)
+	// A spectator watches with the replay's view chooser and records
+	// nothing; it has no seat for a recording to name (§10, §16.9).
+	var views *seatViews
+	if c, ok := conn.(interface{ Spectator() bool }); ok && c.Spectator() {
+		h, err := replay.OnlineHeader(sess, p.config, p.parts)
+		if err != nil {
+			_ = conn.Close()
+			return err
+		}
+		v := newSeatViews(h.Seats, sess.LocalOwner)
+		views = &v
+	} else {
+		// Every online seat records the stream it executes (DESIGN_MULTIPLAYER
+		// §10); a battle that cannot be recorded keeps conn as it is.
+		conn = g.recordOnlineReplay(p, conn)
+	}
 	var openingReady func() error
 	if c, ok := conn.(interface{ OpeningReady() error }); ok {
 		openingReady = c.OpeningReady
@@ -765,13 +894,22 @@ func (g *gameShell) enterOnlineBattle(p *onlinePrepared, conn lockstep.Client, c
 	g.importedRetailBattle, g.lastBattleSurvival = false, false
 	g.pendingDetail = p.detail
 	g.commitBattleCandidate(battle)
-	battle.multiplayer = &battleMultiplayer{driver: driver, completed: driver.Completed, net: stats, openingReady: openingReady, roomContent: p.roomFS}
+	battle.multiplayer = &battleMultiplayer{driver: driver, completed: driver.Completed, net: stats, openingReady: openingReady, roomContent: p.roomFS, views: views}
 	p.roomFS = nil
+	if views != nil {
+		// A spectator's result is no seat's: the overlay stays down, as in a
+		// replay playback, and the battle menu leaves.
+		battle.battleState().Input.ResultDismissed = true
+	}
 	battle.returnToMenu = g.returnFromOnlineBattle
 	battle.returnToSkirmish = g.returnFromOnlineBattle
 	if clPtr != nil {
 		clPtr.PrepareBattlePresentation()
 		battle.beginBattleArrival(g.opts, clPtr, false)
+	}
+	if views != nil {
+		battle.onlineNotice(fmt.Sprintf("Spectating online game %s: %d players. Home changes the view.", code, humans))
+		return nil
 	}
 	battle.onlineNotice(onlineEntryNotice(code, p.config.Request(), sess.LocalOwner, humans))
 	return nil
@@ -799,6 +937,8 @@ func (g *gameShell) returnFromOnlineBattle(cl *client.Client) {
 		switch {
 		case b.multiplayer != nil && b.multiplayer.failure != nil:
 			message = "The game stopped: " + onlineRefusalText(b.multiplayer.failure)
+		case b.multiplayer != nil && b.multiplayer.views != nil:
+			message = "You stopped spectating."
 		case b.sess != nil && b.sess.OnlineBattleEnded():
 			message = "The game has ended."
 		case b.sess != nil && b.sess.ResultForSeat(b.sess.LocalOwner).Ended:

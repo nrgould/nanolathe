@@ -31,12 +31,13 @@ type hostedRoom struct {
 	created   time.Time
 	// Protected by server.mu: the latest base configuration (for Describe),
 	// the seats admission has reserved, and whether Start closed the room.
-	config  []byte
-	taken   [HostedMaxSeats]bool
-	started bool
-	events  chan hostedEvent
-	done    chan struct{}
-	status  roomStatusBox
+	config     []byte
+	taken      [HostedMaxSeats]bool
+	spectators int
+	started    bool
+	events     chan hostedEvent
+	done       chan struct{}
+	status     roomStatusBox
 }
 
 func (r *hostedRoom) send(e hostedEvent) bool {
@@ -188,7 +189,10 @@ func (r *hostedRoom) run() {
 	// The creator takes colour 0, the lowest free one.
 	seats[0].peer = r.creator
 	var players [HostedMaxSeats]*hostedPeer // by slot, after Start
-	var sequences [HostedMaxSeats]uint64    // by slot after Start; seat 0 before it
+	// spectators read the room and its stream and send nothing; none of
+	// them ever holds up, paces or fails the room (§16.9).
+	var spectators []*hostedPeer
+	var sequences [HostedMaxSeats]uint64 // by slot after Start; seat 0 before it
 	var pending localCommandQueue
 	var position uint64
 	var tick uint32
@@ -272,6 +276,38 @@ func (r *hostedRoom) run() {
 		}
 		return err
 	}
+	// drop releases a spectator: it closes the connection, and the reader's
+	// error event finds it already gone.
+	drop := func(p *hostedPeer) {
+		for i, q := range spectators {
+			if q == p {
+				spectators = append(spectators[:i], spectators[i+1:]...)
+				break
+			}
+		}
+		_ = p.conn.Close()
+		p.stop()
+		r.server.mu.Lock()
+		r.spectators--
+		r.server.mu.Unlock()
+	}
+	// spectate offers body to every spectator. A spectator whose queue
+	// cannot take it is dropped; the room never waits for one.
+	spectate := func(body func(*hostedPeer) []byte) {
+		var slow []*hostedPeer
+		for _, p := range spectators {
+			b := body(p)
+			if p.enqueue(b, false) != nil {
+				slow = append(slow, p)
+				continue
+			}
+			stats.bytesOut += uint64(len(b))
+		}
+		for _, p := range slow {
+			drop(p)
+		}
+	}
+	toAll := func(b []byte) func(*hostedPeer) []byte { return func(*hostedPeer) []byte { return b } }
 	finish := func(err error, reason string) {
 		if err == hostedDrainingError {
 			reason = finishServer
@@ -285,6 +321,7 @@ func (r *hostedRoom) run() {
 		}
 		var peers []*hostedPeer
 		every(func(p *hostedPeer) { peers = append(peers, p) })
+		peers = append(peers, spectators...)
 		for _, p := range peers {
 			if err := p.enqueue(body, true); err != nil {
 				_ = p.conn.Close()
@@ -365,15 +402,19 @@ func (r *hostedRoom) run() {
 		}
 		var bodies [hostedVersion - hostedMinVersion + 1][]byte
 		var err error
-		every(func(p *hostedPeer) {
+		bodyFor := func(p *hostedPeer) []byte {
 			body := &bodies[p.version-hostedMinVersion]
 			if *body == nil {
 				*body = encodeHostedLobby(st, p.version)
 			}
+			return *body
+		}
+		every(func(p *hostedPeer) {
 			if err == nil {
-				err = enqueue(p, *body, false)
+				err = enqueue(p, bodyFor(p), false)
 			}
 		})
+		spectate(bodyFor)
 		publish()
 		return err
 	}
@@ -482,6 +523,9 @@ func (r *hostedRoom) run() {
 				return err
 			}
 		}
+		// A spectator composes the battle as slot 0's machine does; every
+		// client runs every seat, so it computes the same world (§6.6, §16.9).
+		spectate(toAll([]byte{hostedStartedMessage, 0}))
 		deadline.Reset(r.server.timeouts.opening)
 		reports.Reset(r.server.timeouts.report)
 		reporting = reports.C
@@ -562,6 +606,7 @@ func (r *hostedRoom) run() {
 				finish(err, finishDisconnected)
 				return
 			}
+			spectate(toAll(body))
 			arm()
 			if tick%30 == 0 {
 				publish()
@@ -569,8 +614,38 @@ func (r *hostedRoom) run() {
 		case <-reporting:
 			report()
 		case e := <-r.events:
-			culprit = int(e.peer.seat)
 			stats.bytesIn += uint64(len(e.body))
+			if e.peer.spectator {
+				p := e.peer
+				switch {
+				case e.join && started:
+					// Admitted while Start was in flight: it missed the
+					// opening, so it cannot follow the stream.
+					_ = p.enqueue(localFailureBody(localRefusedMessage, hostedError("room", "a room still in its lobby")), true)
+					r.server.mu.Lock()
+					r.spectators--
+					r.server.mu.Unlock()
+				case e.join:
+					spectators = append(spectators, p)
+					if p.enqueue(configuration(), false) != nil {
+						drop(p)
+					} else if err := lobby(); err != nil {
+						finish(err, finishDisconnected)
+						return
+					}
+				default:
+					// Any frame from a spectator, or its departure, releases
+					// it alone; a departed one's late events find it gone.
+					for _, q := range spectators {
+						if q == p {
+							drop(p)
+							break
+						}
+					}
+				}
+				continue
+			}
+			culprit = int(e.peer.seat)
 			if e.join {
 				// A joiner takes the lowest colour no present seat holds; a
 				// room has at least as many colours as seats.
@@ -765,6 +840,7 @@ func (r *hostedRoom) run() {
 					finish(err, finishDisconnected)
 					return
 				}
+				spectate(toAll(body))
 			case hostedStartMessage:
 				if err := d.End(); err != nil {
 					finish(err, finishProtocol)
@@ -930,6 +1006,7 @@ func (r *hostedRoom) run() {
 					finish(err, finishDisconnected)
 					return
 				}
+				spectate(toAll(body))
 				// Re-time the pending seal at the new rate.
 				if ready != nil {
 					seal.Stop()

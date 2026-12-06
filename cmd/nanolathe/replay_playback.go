@@ -57,6 +57,41 @@ type replayPerspective struct {
 	FullMap bool
 }
 
+// seatViews is the view chooser of a battle this client watches without
+// playing it: a replay playback, and a spectated online battle
+// (DESIGN_MULTIPLAYER §10, §16.9). Every view is presentation only
+// (session.SetPresentationPerspective).
+type seatViews struct {
+	perspectives []replayPerspective
+	perspective  int
+	// viewChanged asks the next host step to publish the new perspective.
+	viewChanged bool
+}
+
+// newSeatViews offers each human and computer seat's view, labelled by its
+// name, then the full map; the view starts on local's.
+func newSeatViews(seats []replay.Seat, local uint8) seatViews {
+	var v seatViews
+	for i, seat := range seats {
+		if seat.Role != session.MatchRoleHuman && seat.Role != session.MatchRoleComputer {
+			continue
+		}
+		label := seat.Name
+		if label == "" {
+			label = fmt.Sprintf("Player %d", i+1)
+		}
+		if seat.Role == session.MatchRoleComputer {
+			label += " (computer)"
+		}
+		if uint8(i) == local {
+			v.perspective = len(v.perspectives)
+		}
+		v.perspectives = append(v.perspectives, replayPerspective{Label: label, Seat: uint8(i)})
+	}
+	v.perspectives = append(v.perspectives, replayPerspective{Label: "Full map", Seat: local, FullMap: true})
+	return v
+}
+
 // replayStatus is where a playback stands.
 type replayStatus struct {
 	// Ended: every recorded pump has run, or playback stopped at an error.
@@ -84,10 +119,7 @@ type replayPlayback struct {
 	sess   *session.Session
 	player *replay.Player
 
-	perspectives []replayPerspective
-	perspective  int
-	// viewChanged asks the next host step to publish the new perspective.
-	viewChanged bool
+	seatViews
 
 	paused bool
 	speed  int
@@ -253,24 +285,7 @@ func newReplayPlayback(path string, data []byte, cs *contentSet, progress conten
 	if err != nil {
 		return fail(err)
 	}
-	p := &replayPlayback{path: path, header: h, sess: sess, player: player, speed: replayNormalSpeed, roomFS: roomFS}
-	for i, seat := range h.Seats {
-		if seat.Role != session.MatchRoleHuman && seat.Role != session.MatchRoleComputer {
-			continue
-		}
-		label := seat.Name
-		if label == "" {
-			label = fmt.Sprintf("Player %d", i+1)
-		}
-		if seat.Role == session.MatchRoleComputer {
-			label += " (computer)"
-		}
-		if uint8(i) == h.LocalSeat {
-			p.perspective = len(p.perspectives)
-		}
-		p.perspectives = append(p.perspectives, replayPerspective{Label: label, Seat: uint8(i)})
-	}
-	p.perspectives = append(p.perspectives, replayPerspective{Label: "Full map", Seat: h.LocalSeat, FullMap: true})
+	p := &replayPlayback{path: path, header: h, sess: sess, player: player, speed: replayNormalSpeed, roomFS: roomFS, seatViews: newSeatViews(h.Seats, h.LocalSeat)}
 	return p, nil
 }
 
@@ -330,11 +345,26 @@ func (p *replayPlayback) Skipping() (uint32, bool) { return p.skipTarget, p.skip
 
 // Perspectives are the views offered: each recorded human seat's, then the
 // full map. Perspective is the current one's index.
-func (p *replayPlayback) Perspectives() []replayPerspective { return p.perspectives }
-func (p *replayPlayback) Perspective() int                  { return p.perspective }
+func (v *seatViews) Perspectives() []replayPerspective { return v.perspectives }
+func (v *seatViews) Perspective() int                  { return v.perspective }
+
+// current is the selected view, or false when there is none.
+func (v *seatViews) current() (replayPerspective, bool) {
+	if v == nil || v.perspective < 0 || v.perspective >= len(v.perspectives) {
+		return replayPerspective{}, false
+	}
+	return v.perspectives[v.perspective], true
+}
+
+// next selects the following view, wrapping to the first.
+func (v *seatViews) next() {
+	if n := len(v.perspectives); n > 0 {
+		_ = v.SetPerspective((v.perspective + 1) % n)
+	}
+}
 
 // SetPerspective selects a view; the next host step shows it, paused or not.
-func (p *replayPlayback) SetPerspective(i int) error {
+func (p *seatViews) SetPerspective(i int) error {
 	if i < 0 || i >= len(p.perspectives) {
 		return fmt.Errorf("nanolathe: replay perspective refused: logical path perspective %d, providers searched [replay seats], expected 0..%d", i, len(p.perspectives)-1)
 	}
@@ -448,17 +478,32 @@ func (p *replayPlayback) step(ticks int) int {
 	return n
 }
 
-// applyPerspective sets the selected view on the session's publication.
-func (p *replayPlayback) applyPerspective() {
-	v := p.perspectives[p.perspective]
+// apply sets the selected view on sess's publication.
+func (p *seatViews) apply(sess *session.Session) {
+	v, ok := p.current()
+	if !ok {
+		return
+	}
 	var view session.PresentationPerspective
 	switch {
 	case v.FullMap:
 		view.RevealAll = true
-	case v.Seat != p.sess.LocalOwner:
+	case v.Seat != sess.LocalOwner:
 		view.Owner, view.Override = v.Seat, true
 	}
-	_ = p.sess.SetPresentationPerspective(view)
+	_ = sess.SetPresentationPerspective(view)
+}
+
+// showViewChange publishes a newly chosen view: it centres the battle view on
+// the chosen seat when recenter, applies the view, and keeps only the
+// selected units the view's seat owns, since the units of the seat left
+// behind are no longer selectable (selectionOwner).
+func (b *battleSession) showViewChange(v *seatViews, recenter bool) {
+	if recenter {
+		b.centerOnViewedSeat(v)
+	}
+	v.apply(b.sess)
+	b.localState().ReplaceSelection(b.localRefs(b.selectedHandlesInSlotOrder()))
 }
 
 // centerOnViewedSeat puts the chosen seat's commander, or failing that its
@@ -466,12 +511,9 @@ func (p *replayPlayback) applyPerspective() {
 // to that seat, so the view opens on what that player can see rather than on
 // fog. The full-map view keeps the camera. A playback steps its battle on
 // this goroutine, so the live units are read between pumps.
-func (b *battleSession) centerOnViewedSeat(p *replayPlayback) {
-	if b.cam == nil || b.sess == nil || b.sess.Units == nil || p.perspective < 0 || p.perspective >= len(p.perspectives) {
-		return
-	}
-	v := p.perspectives[p.perspective]
-	if v.FullMap {
+func (b *battleSession) centerOnViewedSeat(p *seatViews) {
+	v, ok := p.current()
+	if b.cam == nil || b.sess == nil || b.sess.Units == nil || !ok || v.FullMap {
 		return
 	}
 	var first *units.Unit
@@ -542,13 +584,7 @@ func (b *battleSession) pumpReplayPlayback(cl *client.Client) {
 		p.presentedPaused = paused
 	}
 	if !p.presented || p.viewChanged {
-		if p.presented {
-			b.centerOnViewedSeat(p)
-		}
-		p.applyPerspective()
-		// The selection follows the view: units of the seat left behind
-		// are no longer selectable (selectionOwner).
-		b.localState().ReplaceSelection(b.localRefs(b.selectedHandlesInSlotOrder()))
+		b.showViewChange(&p.seatViews, p.presented)
 	}
 	p.presented = true
 	skipping := p.skipTarget != 0

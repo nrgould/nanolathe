@@ -351,6 +351,7 @@ type LocalClient struct {
 	version      uint16         // zero for the loopback prototype
 	started      atomic.Bool    // Started consumed by the lobby or grant reader
 	autoOpening  bool           // direct streams have no presentation opening
+	spectator    bool           // a spectator's stream sends nothing (§16.9)
 	openingReady bool           // writeMu: marker already sent
 	chatRate     hostedChatRate // writeMu: the sender's own rate limit
 	hostedSpeedState
@@ -542,7 +543,7 @@ func (c *LocalClient) OpeningReady() error {
 	if c == nil {
 		return localError("client", "a connected client")
 	}
-	if c.version == 0 {
+	if c.version == 0 || c.spectator {
 		return nil
 	}
 	c.writeMu.Lock()
@@ -573,8 +574,18 @@ func (c *LocalClient) readFrame(limit int) ([]byte, error) {
 }
 
 func (c *LocalClient) writeFrame(body []byte) error {
+	if c.spectator {
+		return ErrHostedSpectator
+	}
 	return c.traffic.write(c.conn, body)
 }
+
+// ErrHostedSpectator refuses anything a spectator would send after its hello:
+// the relay drops a spectator that sends a frame (§16.9).
+var ErrHostedSpectator = hostedError("spectator", "a seat; a spectator sends nothing")
+
+// Spectator reports whether this is a spectator's stream (§16.9).
+func (c *LocalClient) Spectator() bool { return c != nil && c.spectator }
 
 // Acknowledgement flags: the shared battle has ended, and this seat's own
 // result is final, which lets a defeated seat leave a hosted match
@@ -590,6 +601,10 @@ const (
 func (c *LocalClient) Acknowledge(tick uint32, checksum [32]byte, ended, final bool) error {
 	if c == nil {
 		return localError("client", "a connected client")
+	}
+	if c.spectator {
+		// Grants never wait for a spectator, so it acknowledges nothing.
+		return nil
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()

@@ -26,6 +26,7 @@ type hostedPeer struct {
 	room          *hostedRoom
 	seat          uint8 // assigned at admission
 	slot          uint8 // assigned at Start
+	spectator     bool  // admitted without a seat (§16.9)
 	timeout       time.Duration
 	linger        time.Duration // bounds the connection after its last frame
 	helloDeadline time.Time

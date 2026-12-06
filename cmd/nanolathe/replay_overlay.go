@@ -248,9 +248,7 @@ func (p *replayPlayback) apply(k replayKey) {
 		p.CancelSkip()
 	case replayKeyView:
 		p.overlay.notice = ""
-		if n := len(p.perspectives); n > 0 {
-			_ = p.SetPerspective((p.perspective + 1) % n)
-		}
+		p.next()
 	case replayKeyExit:
 		p.overlay.exit = true
 	case replayKeyTakeover:
@@ -322,10 +320,18 @@ func replayShortcutKey(in *input.State, kbd *input.KeyboardState, film bool) rep
 	return replayKeyNone
 }
 
-// handleReplayShortcut gives a playback its keys. It reports a key it took.
+// handleReplayShortcut gives a playback its keys, and a spectated battle its
+// one: Home for the next view (§16.9). It reports a key it took.
 func (b *battleSession) handleReplayShortcut(in *input.State, kbd *input.KeyboardState) bool {
 	p := b.replayPlayback()
 	if p == nil {
+		if v := b.watchViews(); v != nil && replayShortcutKey(in, kbd, b.developer.film) == replayKeyView {
+			v.next()
+			if view, ok := v.current(); ok {
+				b.onlineNotice("Watching: " + view.Label)
+			}
+			return true
+		}
 		return false
 	}
 	k := replayShortcutKey(in, kbd, b.developer.film)

@@ -163,6 +163,8 @@ type fakeOnlineRelay struct {
 	describe func(room string) (relay.HostedRoomDescription, error)
 	open     func(room string, hello relay.LocalHello, config []byte) (onlineLobby, error)
 	copied   []string
+	// spectates counts the joins made as a spectator.
+	spectates int
 }
 
 func (r *fakeOnlineRelay) Describe(_ context.Context, address, room string, options relay.HostedDialOptions) (relay.HostedRoomDescription, error) {
@@ -187,6 +189,15 @@ func (r *fakeOnlineRelay) Open(_ context.Context, _, room string, hello relay.Lo
 		return nil, errors.New("no open")
 	}
 	return r.open(room, hello, config)
+}
+
+// Spectate records a spectator's join as an open with no configuration and
+// size; spectates counts them.
+func (r *fakeOnlineRelay) Spectate(ctx context.Context, address, room string, hello relay.LocalHello, options relay.HostedDialOptions) (onlineLobby, error) {
+	r.mu.Lock()
+	r.spectates++
+	r.mu.Unlock()
+	return r.Open(ctx, address, room, hello, nil, 0, options)
 }
 
 // fakeOnlineLobby behaves as the relay's lobby does for one seat: a team,

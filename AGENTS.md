@@ -170,7 +170,10 @@ pauses like any single-player battle; a continued online replay keeps the
 online simulation on this machine alone and pauses, and saves and loads as an
 offline skirmish on the room's content, keeping its computers' own
 difficulties and, in every mode including Strict 3.1, its team sight
-(§10.1). Playback views show the viewed seat's own sight.
+(§10.1). Playback views show the viewed seat's own sight. On 2026-12-06
+the maintainer approved spectators in every mode: before Start, up to four
+people may join a lobby room without a seat and watch its battle live,
+undelayed and without chat, through playback's view chooser (Q35, §16.9).
 
 **Unit restrictions are the fifth mode-independent exception (user-authorized
 2026-10-05).** A restriction is retail's multiplayer unit-restriction count,

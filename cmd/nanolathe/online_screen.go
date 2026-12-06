@@ -69,6 +69,9 @@ type onlineScreen struct {
 	// `nickname`, read when the screen opens and written when the player
 	// changes it (settings.StoreNickname).
 	name string
+	// spectate: the code entry joins as a spectator, with no seat
+	// (DESIGN_MULTIPLAYER §16.9).
+	spectate bool
 
 	room onlineRoomState
 }
@@ -204,7 +207,7 @@ const (
 	onlineAddressGUI = "guis/tcp.gui"
 	onlineServerMax  = 100
 	onlineCodeMax    = 16
-	onlineIntro      = "Play online with friends: create a game and send them its code, or join with the code a friend sent you."
+	onlineIntro      = "Play online with friends: create a game and send them its code, join with the code a friend sent you, or spectate a game."
 	onlineCodePrompt = "Enter the room code your friend sent you"
 	onlineHostPrompt = "Enter the server address"
 	onlineNamePrompt = "Enter the name other players see"
@@ -254,8 +257,9 @@ func buildOnlineChooser(window *gui.Window) {
 	window.Gadgets = []gui.Gadget{
 		window.Gadgets[0],
 		onlineLabel("PROMPT", onlineIntro, 20, 16, 380, 48, 1),
-		button("CREATE", "Create Game", 90, 76, 96, 31),
-		button("JOIN", "Join Game", 234, 76, 96, 31),
+		button("CREATE", "Create Game", 20, 76, 96, 31),
+		button("JOIN", "Join Game", 162, 76, 96, 31),
+		button("SPECTATE", "Spectate", 304, 76, 96, 31),
 		onlineLabel("STATUS", "", 20, 124, 380, 32, 1),
 		button("NAME", "Name", 20, 174, 96, 20),
 		onlineLabel("NAMELABEL", "", 124, 177, 172, 16, 1),
@@ -323,7 +327,11 @@ func (g *gameShell) showOnlineView(view onlineView) error {
 	case onlineChooser:
 		buildOnlineChooser(window)
 	case onlineCodeEntry:
-		buildOnlineAddressWindow(window, onlineCodePrompt, "Join", onlineCodeMax)
+		ok := "Join"
+		if s.spectate {
+			ok = "Spectate"
+		}
+		buildOnlineAddressWindow(window, onlineCodePrompt, ok, onlineCodeMax)
 	case onlineNameEntry:
 		buildOnlineAddressWindow(window, onlineNamePrompt, "OK", session.OnlineNameMaxBytes)
 	default:
@@ -409,12 +417,15 @@ func (g *gameShell) refreshOnlinePanel() {
 		p.SetText("SERVERNAME", g.fitOnlineLine("Server: "+g.onlineServerLabel(), 172))
 		retailGreyGadget(p.Window, "CREATE", busy)
 		retailGreyGadget(p.Window, "JOIN", busy)
+		retailGreyGadget(p.Window, "SPECTATE", busy)
 		retailGreyGadget(p.Window, "NAME", busy)
 		retailGreyGadget(p.Window, "SERVER", busy)
 	default:
 		status := s.status
 		switch {
 		case status != "":
+		case s.view == onlineCodeEntry && s.spectate:
+			status = "Paste or type the six letters and digits, then choose Spectate. You watch the game without playing; it must not have started yet."
 		case s.view == onlineCodeEntry:
 			status = "Paste or type the six letters and digits, then choose Join."
 		case s.view == onlineNameEntry:
@@ -568,8 +579,8 @@ func (g *gameShell) activateOnlineScreenGadget(name string) bool {
 		switch name {
 		case "CREATE":
 			g.startOnlineCreate()
-		case "JOIN":
-			s.status = ""
+		case "JOIN", "SPECTATE":
+			s.status, s.spectate = "", name == "SPECTATE"
 			g.showOnlineViewReporting(onlineCodeEntry)
 		case "SERVER":
 			s.status = ""

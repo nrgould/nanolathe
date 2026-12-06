@@ -48,6 +48,9 @@ type battleMultiplayer struct {
 	// (DESIGN_MULTIPLAYER §16.8), closed with the battle; nil when it
 	// composed from the seat's own content.
 	roomContent io.Closer
+	// views is a spectated battle's view chooser, nil for a seat's battle
+	// (DESIGN_MULTIPLAYER §16.9). A spectator's stream sends nothing.
+	views *seatViews
 }
 
 func (o Options) localMultiplayer() bool    { return o.LocalMPListen != "" || o.LocalMPJoin != "" }
@@ -220,6 +223,27 @@ func (b *battleSession) onlineBattle() bool {
 	return b != nil && (b.multiplayer != nil || b.playback != nil || b.sess != nil && b.sess.OnlineCommandContext())
 }
 
+// watching reports a battle this client watches without a seat to play: a
+// replay playback, which applies only its recorded commands, or a spectated
+// online battle, which applies only the relay's (DESIGN_MULTIPLAYER §10,
+// §16.9). Neither takes a command, a share or a build order of its own.
+func (b *battleSession) watching() bool {
+	return b != nil && (b.playback != nil || b.multiplayer != nil && b.multiplayer.views != nil)
+}
+
+// watchViews is the view chooser of a watched battle, nil otherwise.
+func (b *battleSession) watchViews() *seatViews {
+	switch {
+	case b == nil:
+		return nil
+	case b.playback != nil:
+		return &b.playback.seatViews
+	case b.multiplayer != nil:
+		return b.multiplayer.views
+	}
+	return nil
+}
+
 func (m *battleMultiplayer) close() {
 	if m == nil {
 		return
@@ -281,6 +305,12 @@ func (b *battleSession) pumpMultiplayerTicks(cl *client.Client) {
 		if b.multiplayer.failure != nil {
 			return
 		}
+	}
+	// A spectator's new view is shown between pumps, while the session is
+	// quiescent: centring reads the live units (§16.9).
+	if v := b.multiplayer.views; v != nil && v.viewChanged && (b.sim == nil || !b.sim.running) {
+		b.showViewChange(v, true)
+		v.viewChanged = false
 	}
 	// A browser page that stops presenting frames keeps pumping from its
 	// background step (online_browser_js.go); native hosts have none.
@@ -374,6 +404,9 @@ func (b *battleSession) noteOnlinePresentStep() {
 func (b *battleSession) submitLocalMultiplayer(c session.HumanCommand) (uint64, error) {
 	if b.takeover != nil {
 		return b.submitReplayTakeover(c)
+	}
+	if b.multiplayer != nil && b.multiplayer.views != nil {
+		return 0, relay.ErrHostedSpectator
 	}
 	if b.multiplayer == nil || b.multiplayer.driver == nil {
 		return 0, localMultiplayerError("command", "a connected, running local relay")

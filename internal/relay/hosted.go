@@ -88,7 +88,13 @@ const (
 	hostedAnySeat = 255
 	// A creator's hello flag: start as soon as the second seat joins, for the
 	// command-line play test and its probes, which have no lobby.
-	hostedAutoStart      = 1
+	hostedAutoStart = 1
+	// A joiner's hello flag, version 9: watch the room as a spectator, with
+	// no seat, no row in the configuration and nothing sent but the hello
+	// (DESIGN_MULTIPLAYER §11.4, §16.9).
+	hostedSpectate = 2
+	// HostedMaxSpectators bounds a room's spectators, beside its seats.
+	HostedMaxSpectators  = 4
 	hostedMaxConfigBytes = 64 << 10
 	// Lobby state bit: both seats are ready and their rehearsals disagree.
 	hostedLobbyMismatch     = 16
@@ -567,12 +573,27 @@ func (s *HostedServer) admit(code string, flags uint8, size int, config []byte, 
 		if room.started {
 			return nil, false, hostedError("room", "a room still in its lobby")
 		}
+		if room.creator.hello.Identity.Protocol != peer.hello.Identity.Protocol {
+			return nil, false, hostedError("hello protocol", "identical command schemas from every seat")
+		}
+		if flags == hostedSpectate {
+			// A spectator takes no seat: it never readies, never counts
+			// toward Start and reads the stream only (§16.9).
+			if room.autoStart {
+				return nil, false, hostedError("room", "a lobby room to spectate")
+			}
+			if room.spectators >= HostedMaxSpectators {
+				return nil, false, hostedError("room", fmt.Sprintf("space for a spectator, at most %d", HostedMaxSpectators))
+			}
+			room.spectators++
+			peer.spectator, peer.seat = true, hostedAnySeat
+			peer.room = room
+			_ = peer.enqueue(encodeHostedWelcome(code, peer.seat, peer.version), false)
+			return room, false, nil
+		}
 		seat := room.free()
 		if seat < 0 {
 			return nil, false, hostedError("room", "an unoccupied seat")
-		}
-		if room.creator.hello.Identity.Protocol != peer.hello.Identity.Protocol {
-			return nil, false, hostedError("hello protocol", "identical command schemas from every seat")
 		}
 		// A command-line room has no Ready digests, so its joiner's
 		// identity is compared here; a lobby compares at Ready (§16.6.1).
@@ -609,7 +630,10 @@ func encodeHostedHelloVersion(version uint16, code string, flags uint8, size int
 	if code != "" && !validHostedCode(code) {
 		return nil, hostedError("room code", "a six-character invitation")
 	}
-	if code != "" && (flags != 0 || size != 0 || len(config) != 0) {
+	if flags == hostedSpectate && (code == "" || version < hostedSpeedVersion) {
+		return nil, hostedError("spectate", "a joiner speaking version 9")
+	}
+	if code != "" && ((flags != 0 && flags != hostedSpectate) || size != 0 || len(config) != 0) {
 		return nil, hostedError("join", "no creator flags, size or configuration")
 	}
 	if code == "" && (size < 2 || size > HostedMaxSeats) {
@@ -670,8 +694,9 @@ func decodeHostedHello(body []byte) (hostedHello, error) {
 	n := r.Count(localMaxHelloBytes, 1)
 	hello := r.Raw(n)
 	config := r.Raw(r.Count(hostedMaxConfigBytes, 1))
-	if flags&^hostedAutoStart != 0 || (code != "" && (flags != 0 || size != 0 || len(config) != 0)) || (code == "" && (size < 2 || size > HostedMaxSeats)) {
-		r.Abort(hostedError("hello flags", "a creator's known flags and 2 to 10 seats, and none of them from a joiner"))
+	spectate := code != "" && flags == hostedSpectate && version >= hostedSpeedVersion
+	if (code == "" && flags&^hostedAutoStart != 0) || (code != "" && ((flags != 0 && !spectate) || size != 0 || len(config) != 0)) || (code == "" && (size < 2 || size > HostedMaxSeats)) {
+		r.Abort(hostedError("hello flags", "a creator's known flags and 2 to 10 seats, and from a joiner none of them or, in version 9, the spectate flag"))
 	}
 	name := ""
 	if version >= hostedChatVersion {
@@ -717,7 +742,7 @@ func dialHostedStream(ctx context.Context, address, room string, hello LocalHell
 	if err != nil {
 		return nil, "", err
 	}
-	c, code, _, err := hostedHandshake(ctx, hostedVersion, address, options, body, room, hello.Seat)
+	c, code, _, err := hostedHandshake(ctx, hostedVersion, address, options, body, room, hello.Seat, false)
 	if err != nil {
 		return nil, "", err
 	}
@@ -736,7 +761,7 @@ func dialHostedStream(ctx context.Context, address, room string, hello LocalHell
 // hostedHandshake connects as dialHostedTransport does, exchanges the hello
 // within the handshake deadline and returns the client that owns the stream.
 // The hello body speaks version.
-func hostedHandshake(ctx context.Context, version uint16, address string, options HostedDialOptions, body []byte, room string, seat uint8) (*LocalClient, string, uint8, error) {
+func hostedHandshake(ctx context.Context, version uint16, address string, options HostedDialOptions, body []byte, room string, seat uint8, spectate bool) (*LocalClient, string, uint8, error) {
 	ctx, cancel := context.WithTimeout(ctx, hostedDefaultTimeouts.handshake)
 	defer cancel()
 	conn, err := dialHostedTransport(ctx, address, options)
@@ -746,7 +771,7 @@ func hostedHandshake(ctx context.Context, version uint16, address string, option
 	c := newHostedClient(conn)
 	c.version = version
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	code, assigned, err := exchangeHostedHello(conn, &c.traffic, version, body, room, seat)
+	code, assigned, err := exchangeHostedHello(conn, &c.traffic, version, body, room, seat, spectate)
 	stopped := stop()
 	if expired := handshakeExpired(ctx); err != nil || !stopped || expired != nil {
 		_ = conn.Close()
@@ -782,9 +807,10 @@ func dialHostedTransport(ctx context.Context, address string, options HostedDial
 }
 
 // exchangeHostedHello sends the hello and returns the welcome's code and
-// assigned seat: seat 0 for a creator, any free seat for a joiner. The relay
+// assigned seat: seat 0 for a creator, any free seat for a joiner, none
+// (hostedAnySeat) for a spectator. The relay
 // must answer in the version the hello spoke.
-func exchangeHostedHello(conn net.Conn, traffic *trafficCounter, version uint16, body []byte, requested string, seat uint8) (string, uint8, error) {
+func exchangeHostedHello(conn net.Conn, traffic *trafficCounter, version uint16, body []byte, requested string, seat uint8, spectate bool) (string, uint8, error) {
 	if err := traffic.write(conn, body); err != nil {
 		return "", 0, err
 	}
@@ -808,7 +834,7 @@ func exchangeHostedHello(conn net.Conn, traffic *trafficCounter, version uint16,
 		r.Abort(hostedRelayVersionError(version, v))
 	}
 	code, assigned := r.Text(hostedCodeLength), r.U8()
-	if !validHostedCode(code) || (requested != "" && code != requested) || (requested == "" && assigned != seat) || assigned >= HostedMaxSeats {
+	if !validHostedCode(code) || (requested != "" && code != requested) || (requested == "" && assigned != seat) || (spectate != (assigned == hostedAnySeat)) || (!spectate && assigned >= HostedMaxSeats) {
 		r.Abort(hostedError("welcome", "the requested room and assigned seat"))
 	}
 	return code, assigned, r.End()

@@ -46,6 +46,8 @@ const (
 	onlineChatRateText  = "Not sent: too many messages at once. Wait a moment, then press Enter again."
 	onlineChatCharsText = "Not sent: messages can use letters, digits, spaces and punctuation only."
 	onlineChatAloneText = "Not sent: no one else in the room can read chat."
+	// A spectator neither sends nor receives chat yet (§16.9).
+	onlineChatSpectatorText = "Not sent: spectators cannot chat."
 )
 
 // onlineLobbyChat is the room's chat: the lines shown, and whether the text
@@ -212,6 +214,11 @@ func (g *gameShell) sendOnlineChat(typed string) {
 	r := &g.online.room
 	text := strings.TrimSpace(typed)
 	if text == "" {
+		g.closeOnlineChat(true)
+		return
+	}
+	if r.spectating() {
+		r.chat.add(onlineChatSpectatorText)
 		g.closeOnlineChat(true)
 		return
 	}

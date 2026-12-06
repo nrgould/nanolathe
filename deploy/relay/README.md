@@ -6,8 +6,9 @@ battle; this service forwards commands and tick grants. No game assets, GPU,
 database, or game engine are needed on the server.
 
 This repository is private. Its deployed endpoint is reachable publicly; room
-codes are invitations, not user accounts. There is no reconnect, spectating or
-distributed room directory.
+codes are invitations, not user accounts. There is no reconnect or distributed room
+directory, and spectators join only a room's lobby (DESIGN_MULTIPLAYER
+§16.9).
 
 ## Deploy on DigitalOcean App Platform
 

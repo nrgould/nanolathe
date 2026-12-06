@@ -59,6 +59,8 @@ a missing number is a retired section.
 6. A local two-window play test over a loopback relay (§16.4).
 7. Local replays of every skirmish and Survival battle, single-player and
    online, played back in the game or verified headless (§10).
+8. Spectators: up to four people join a room's lobby without a seat and
+   watch its battle live from any player's view or the whole map (§16.9).
 
 **Designed for later.** The contracts here also cover what the design grows
 into, in the order of §16: computer players added by any human, in
@@ -70,7 +72,8 @@ restrictions (§8.4); and eventual competitive play with verified results
 (§12.6).
 
 **Not built yet.** Computer players added by a joiner; the watcher-entry
-visibility rebuild (Q24); watchers and spectators; replay rewind and
+visibility rebuild (Q24); watchers; spectators joining a started battle,
+delayed spectators and spectator chat (§11.4); replay rewind and
 sharing; reconnect, departures and removal votes; room lists; the
 embedded LAN relay; pause; relay-drawn seeds; ranked
 play.
@@ -1744,7 +1747,8 @@ owns the recording seams (`SetReplayRecorder`, `PrepareRecordedBattle`,
   acknowledgement uses (§9.2), and the battle's initial checksum in the
   header.
 - **Not recorded.** Campaign missions, battles continued from a saved game,
-  watched or computer-only battles, measured or staged windows, content from
+  watched or computer-only battles, spectated online battles (§16.9),
+  measured or staged windows, content from
   an extra `--root` or `--mod-config`, a mod without an archive digest and the
   loopback play test (§16.4).
 
@@ -2139,6 +2143,11 @@ history, snapshots and replay downloads; a client-side delay is
 bypassable. Ranked rooms need explicit rules for full-vision watchers and
 spectator chat.
 
+A first spectator is built ahead of this milestone (§16.9, Q35): it joins
+only before Start, receives the stream undelayed, and has no chat.
+Joining a started battle by fast-forward, the lobby-chosen delay and its
+relay enforcement, and permitted chat remain for M5–M7.
+
 ### 11.5 Saving
 
 Retail disables saving in multiplayer `[08 R-SAVE-02 §4]`, so a Strict 3.1
@@ -2196,7 +2205,7 @@ The development loopback relay retains its exact-current-schema check.
 
 | Direction | Message | Content |
 |---|---|---|
-| client → relay | Hello | protocol version, room code (empty to create), the seat's `LocalHello` (a joiner asks for any seat), flags (auto-start), from a creator the room size and the encoded base configuration, and in version 8 the player's display name |
+| client → relay | Hello | protocol version, room code (empty to create), the seat's `LocalHello` (a joiner asks for any seat), flags (auto-start; in version 9 a joiner's spectate flag, §16.9), from a creator the room size and the encoded base configuration, and in version 8 the player's display name |
 | client → relay | Describe | a room code; answered with that room's base configuration and size |
 | client → relay | Team, Side, Colour | the sender's team, side or colour (0–9), while it is not ready; a colour another present seat holds changes nothing |
 | client → relay | Configuration | from the host before Start, a replacement base configuration |
@@ -2456,6 +2465,7 @@ finding.
 | Q32 | Players name themselves, optionally, and chat in the lobby and in battle through the relay. Battle chat keeps retail's recipient prefixes; a watcher or defeated seat cannot chat in battle; names need not be unique; chat is never recorded and changes no tick (§12.2). |
 | Q33 | Retail's sharing and alliance commands — share toggles and thresholds, SHARE-screen gifts of metal, energy, units and map information, Allies-window declarations and shared victory — are seat commands in every online mode, applied on their tick in stream order (Q22, Q25). A negative gift needs the cheat permission (Q8); Survival's attacker is not a gift target. Single-player refuses them, as retail runs them only in a networked session (§7.1). |
 | Q34 | A room names its content — base archives, official add-ons and the room map's package — and every seat, the host included, plays the battle on exactly that content. Joining fetches what the catalogues supply without asking and names what it cannot get before anyone is ready; the host may turn optional content off for the room; loose files in the simulation directories are never used online (§16.8). |
+| Q35 | A person may join a lobby room as a spectator, approved 2026-12-06: before Start only, at most four per room, never in a self-starting room. A spectator holds no seat or configuration row, is not shown to the players, sends nothing after its hello, has no chat, and receives the stream with no delay. It composes the battle as slot 0's machine does and views any player or the whole map; it never holds up, paces or fails the room (§16.9). |
 
 ## 16. Delivery plan
 
@@ -6765,6 +6775,67 @@ rehearsal digest to its log at Ready, so two logs show which part differs.
 The relay is unchanged throughout: field 16 travels in the opaque
 configuration bytes, and the whole configuration must still fit the relay's
 64 KiB (§16.6.1); an ordinary install lists a few dozen entries.
+
+### 16.9 Spectators
+
+**Purpose.** A friend who is not playing can watch a room's battle live. A
+bounded increment of §11.4's spectator, approved 2026-12-06 (Q35), brought
+forward ahead of M5–M7 on the same terms as §16.4–§16.6: it changes no
+simulation contract, and the players' protocol is unchanged.
+
+**Joining.** The online screen's Spectate button takes a room code as Join
+does, checks the room the same way (Describe, the room's mod) and sends a
+version-9 joiner's hello with the spectate flag. The relay admits a
+spectator only to a lobby room that has not started, holds at most four,
+and never to a self-starting room (§16.5); the protocol must match, as a
+joiner's does. The Welcome names no seat (255). A refused spectator is told
+why in the popup, as a refused join is.
+
+**In the lobby.** A spectator follows the lobby state, configuration
+changes and the room's content as a seat does, and resolves the room's
+content the same way (§16.8). It has no row, team, side, colour or
+readiness, and the players' lobby state does not show it. Its Ready button
+reads Spectating and is disabled; its chat line says spectators cannot
+chat. Once every present seat is ready, it composes the battle in the
+background as slot 0 composes it, without a rehearsal or a Ready of its
+own, and composes again if the room changes.
+
+**In battle.** At Start the relay sends a spectator Started with slot 0,
+then every grant and speed note the seats receive, and Done. Because every
+client runs every seat and computer (§6.6), the spectator computes the
+world slot 0's machine computes. It sends nothing: no opening readiness, no
+acknowledgement, no checksum, no command, no chat and no speed request,
+and the relay drops a spectator that sends any frame. Its battle uses the
+online battle path with playback's view chooser (§10): Home steps through
+each player and computer in seat order and the whole map, starting at slot
+0's view, and every command, panel and sharing control is refused as in
+playback. Leaving drops only the spectator.
+
+**The relay never waits for a spectator.** Grants are queued to spectators
+after the seats; a spectator whose queue cannot take a frame is dropped.
+Spectators are not counted in pacing, acknowledgement, checksums, opening
+readiness or end conditions, so a slow, silent or departed spectator
+changes nothing for the players.
+
+**Carried gaps.**
+
+- A spectator compares no checksums, so a spectator that computes a
+  different world is not told.
+- Configuration field 15's `SpectatorDelayMilliseconds` is not read: the
+  stream is undelayed, and the relay cannot enforce a delay on bytes it
+  does not decode (§11.4).
+- No spectator joins a started battle, and spectated battles are not
+  recorded (§10).
+- The relay's status page does not count spectators.
+
+**Tests.** `internal/relay/hosted_spectate_test.go`: admission in the
+lobby with the configuration and an unchanged players' lobby, the grants
+and speed notes the seats read, Done at the room's end, a spectator frame
+that drops only it while the match starts, and the refusals (after Start,
+past four, a self-starting room, and a version-8 or creator's spectate
+hello). `cmd/nanolathe/online_spectate_test.go`: the spectator's lobby
+(Ready disabled, its status, no chat, composing once every seat is ready),
+the chooser's Spectate entry, and the view chooser's order and wrap.
 
 ## 17. Verification
 

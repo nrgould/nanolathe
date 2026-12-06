@@ -69,12 +69,12 @@ type sharingWindow struct {
 func (w *sharingWindow) clear() { *w = sharingWindow{} }
 
 // sharingFrame is the committed frame of a live online battle that offers the
-// networked session's windows, or false. A replay playback offers none: it
-// takes no command of its own. The windows draw through the front end's
+// networked session's windows, or false. A replay playback or a spectated
+// battle offers none: it takes no command of its own. The windows draw through the front end's
 // painters, which a battle entered without the shell (the command-line
 // play test) does not have, so such a battle keeps its single-player keys.
 func (b *battleSession) sharingFrame() (*frame.Frame, bool) {
-	if b == nil || b.multiplayer == nil || b.playback != nil || b.shell == nil || b.hud == nil {
+	if b == nil || b.multiplayer == nil || b.watching() || b.shell == nil || b.hud == nil {
 		return nil, false
 	}
 	cur, ok := b.currentSnapshot()

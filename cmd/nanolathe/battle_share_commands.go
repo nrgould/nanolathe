@@ -18,11 +18,12 @@ import (
 )
 
 // onlineShareCommand runs one share command for the local seat. It reports
-// false when this battle cannot issue one: a replay playback, a battle with no
+// false when this battle cannot issue one: a replay playback or a spectated
+// battle, a battle with no
 // committed sharing standing, or a seat that may not share (a watcher cannot
 // type a `+` line in retail [07 §5 "Chat"]).
 func (b *battleSession) onlineShareCommand(words []string) bool {
-	if b == nil || b.multiplayer == nil || b.playback != nil {
+	if b == nil || b.multiplayer == nil || b.watching() {
 		return false
 	}
 	cur, ok := b.currentSnapshot()

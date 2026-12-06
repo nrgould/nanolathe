@@ -2,7 +2,9 @@
 
 The fork's clients dial `wss://ta-friends-relay.fly.dev/relay`
 (`defaultOnlineServer`). This relay speaks hosted protocol 9, which adds
-online game speed; the upstream relay does not.
+online game speed and lobby spectators (DESIGN_MULTIPLAYER §16.9); the
+upstream relay has neither. A spectator needs this relay and a client with
+the Spectate button; players on older clients are unaffected.
 
 Deploy from the repository root:
 

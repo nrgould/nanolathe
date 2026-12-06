@@ -385,7 +385,7 @@ func (b *battleSession) openBuildRadial(f *frame.Frame, mx, my int32) bool {
 func (b *battleSession) canOpenBuildRadial(f *frame.Frame, mouse input.MouseState, mx, my int32) bool {
 	if b == nil || b.radial.open || !mouse.Pressed(input.MouseButtonMiddle) ||
 		b.hostPreferences().BuildRadial == 0 || b.megamapShown() || b.isTalkGUIActive() ||
-		f == nil || f.CommandPage.Builder == 0 || b.replayPlayback() != nil ||
+		f == nil || f.CommandPage.Builder == 0 || b.watching() ||
 		b.minimapCameraCaptured || b.dragScrollActive ||
 		b.cl != nil && !b.cl.IsFocused() ||
 		!b.overBattleViewport(mx, my) || b.isOverMinimap(mx, my) || b.economyPanelCovers(mx, my) {

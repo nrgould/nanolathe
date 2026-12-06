@@ -6,6 +6,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
 	"github.com/nanolathe-gg/nanolathe/internal/hud"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
+	"github.com/nanolathe-gg/nanolathe/internal/relay"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
 )
 
@@ -161,10 +162,10 @@ func (b *battleSession) observeLocalInterface(cur *frame.Frame) hud.InterfaceEve
 	if b.local != nil {
 		b.local.ObserveTick(cur.Tick)
 		b.local.Prune(frameLiveRef(cur))
-		if b.replayPlayback() != nil {
-			// The recorded seat's presses change the fields without a
-			// write-back on this client, so a playback refreshes them at
-			// every publication.
+		if b.watching() {
+			// The watched seat's presses change the fields without a
+			// write-back on this client, so a playback or a spectated
+			// battle refreshes them at every publication.
 			b.local.MarkPanelStale()
 		}
 		b.composeLocalInterface(cur, true)
@@ -246,10 +247,8 @@ func (b *battleSession) finishLocalInterfaceStep() {
 // selection made while watching carries into a takeover of that seat
 // (DESIGN_MULTIPLAYER §10.1). The full-map view selects the recorded seat's.
 func (b *battleSession) selectionOwner() uint8 {
-	if p := b.replayPlayback(); p != nil && p.perspective >= 0 && p.perspective < len(p.perspectives) {
-		if v := p.perspectives[p.perspective]; !v.FullMap {
-			return v.Seat
-		}
+	if v, ok := b.watchViews().current(); ok && !v.FullMap {
+		return v.Seat
 	}
 	return b.sess.LocalOwner
 }
@@ -293,8 +292,12 @@ func (b *battleSession) submitHumanCommand(c session.HumanCommand) (uint64, erro
 		b.applyLocalInterfaceCommand(c)
 		return 0, nil
 	}
-	if b.playback != nil && c.Kind != session.HumanNoShake && c.Kind != session.HumanSetLogo {
-		// A playback plays the recorded commands and takes none of its own.
+	if b.watching() && c.Kind != session.HumanNoShake && c.Kind != session.HumanSetLogo {
+		// A playback plays the recorded commands and a spectated battle the
+		// relay's; neither takes one of its own.
+		if b.playback == nil {
+			return 0, relay.ErrHostedSpectator
+		}
 		return 0, errReplayPlaybackCommand
 	}
 	local := b.localState()

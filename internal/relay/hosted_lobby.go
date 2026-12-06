@@ -138,20 +138,41 @@ func OpenHostedLobby(ctx context.Context, address, room string, hello LocalHello
 // openHostedLobby speaks a served version; tests use it to play a version-7
 // seat, which carries no name and never sends or receives chat.
 func openHostedLobby(ctx context.Context, version uint16, address, room string, hello LocalHello, config []byte, size int, options HostedDialOptions) (*HostedLobby, error) {
+	return dialHostedLobby(ctx, version, address, room, hello, config, size, options, false)
+}
+
+// SpectateHostedRoom joins a room's lobby as a spectator (§16.9): no seat, no
+// row in the configuration, and nothing sent after the hello. The lobby
+// follows the room's state and configuration like a seat's; once Started,
+// Battle hands over a grant stream whose Submit, Acknowledge, OpeningReady,
+// SendChat and RequestSpeed send nothing.
+func SpectateHostedRoom(ctx context.Context, address, room string, hello LocalHello, options HostedDialOptions) (*HostedLobby, error) {
+	if !validHostedCode(room) {
+		return nil, hostedError("room code", "a six-character invitation")
+	}
+	return dialHostedLobby(ctx, hostedVersion, address, room, hello, nil, 0, options, true)
+}
+
+func dialHostedLobby(ctx context.Context, version uint16, address, room string, hello LocalHello, config []byte, size int, options HostedDialOptions, spectate bool) (*HostedLobby, error) {
 	if room == "" && len(config) == 0 {
 		return nil, hostedError("room configuration", "the creator's encoded configuration")
 	}
 	if room != "" {
 		hello.Seat = hostedAnySeat
 	}
-	body, err := encodeHostedHelloVersion(version, room, 0, size, hello, config, options.Name)
+	var flags uint8
+	if spectate {
+		flags = hostedSpectate
+	}
+	body, err := encodeHostedHelloVersion(version, room, flags, size, hello, config, options.Name)
 	if err != nil {
 		return nil, err
 	}
-	c, code, seat, err := hostedHandshake(ctx, version, address, options, body, room, hello.Seat)
+	c, code, seat, err := hostedHandshake(ctx, version, address, options, body, room, hello.Seat, spectate)
 	if err != nil {
 		return nil, err
 	}
+	c.spectator = spectate
 	l := &HostedLobby{code: code, seat: seat, conn: c.conn, client: c, done: make(chan struct{})}
 	if room == "" {
 		l.config = bytes.Clone(config)
