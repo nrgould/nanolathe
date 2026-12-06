@@ -7,6 +7,7 @@ import (
 
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
+	"github.com/nanolathe-gg/nanolathe/internal/gui"
 	"github.com/nanolathe-gg/nanolathe/internal/netproto"
 	"github.com/nanolathe-gg/nanolathe/internal/relay"
 	"github.com/nanolathe-gg/nanolathe/internal/session"
@@ -354,5 +355,31 @@ func TestOnlineDefeatedSeatSeesItsResult(t *testing.T) {
 	b.multiplayer.failure = errors.New("test disconnect")
 	if b.isResultVisible() {
 		t.Fatal("a failed transport showed a result")
+	}
+}
+
+// A map selector authored to fill the screen replaces the lobby instead of
+// covering it. Leaving it must bring the room back, not an empty screen.
+func TestLeavingAFullScreenMapPickerKeepsTheRoom(t *testing.T) {
+	useOnlineSessionSeams(t, 2)
+	g := onlineTestShell(t)
+	g.assets.panel[modeMenuMap] = &retailPanelAssets{window: &gui.Window{Rect: gui.Rect{W: 640, H: 480}, Gadgets: []gui.Gadget{
+		{Kind: gui.KindPanel, Active: 1},
+		{Kind: gui.KindButton, Name: "LOAD", Active: 1, Rect: gui.Rect{X: 20, Y: 20, W: 80, H: 30}},
+	}}}
+	fake := newFakeOnlineLobby(0, 0, 1)
+	openTestLobby(t, g, fake, onlineTestCatalog())
+	room := g.online.room.panel
+	g.openOnlineMapPicker()
+	if g.frontend.Mode != modeMenuMap || g.activePanel() == room {
+		t.Fatal("the map selector did not open")
+	}
+	g.setSetupMap("Second Map")
+	g.leaveMapPicker()
+	if g.frontend.Panels.Len() != 1 || g.activePanel() != room || g.frontend.Mode != modeMenuSkirmish {
+		t.Fatalf("after the selector: %d screens, room on top %v, mode %v", g.frontend.Panels.Len(), g.activePanel() == room, g.frontend.Mode)
+	}
+	if g.online.room.settings.mapName != "Second Map" {
+		t.Fatalf("the room plays %q", g.online.room.settings.mapName)
 	}
 }

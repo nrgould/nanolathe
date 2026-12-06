@@ -1455,6 +1455,12 @@ func (g *gameShell) leaveMapPicker() {
 			top.ResetPress()
 			g.frontend.Panels.Pop()
 		}
+		// A selector authored to fill the screen replaces the lobby instead of
+		// covering it, so popping it leaves nothing to draw. Put the room's own
+		// panel back, keeping its state.
+		if g.frontend.Panels.Top() != r.panel {
+			g.frontend.Panels.Replace(r.panel)
+		}
 		g.frontend.SetMode(modeMenuSkirmish)
 		flushWindowTokens(clPtr)
 		if g.setup.MapName != r.settings.mapName {
