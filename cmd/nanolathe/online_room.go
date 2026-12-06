@@ -54,6 +54,13 @@ type onlineSettings struct {
 	// the zero value shares them, as every online skirmish did before the
 	// option (required configuration extension 18, DESIGN_MULTIPLAYER §6.7).
 	separateSight bool
+	// resources is a skirmish room's starting metal and energy for every
+	// row, one of onlineResourceSteps; zero is the skirmish default
+	// (session.OnlineMatchSetup.Resources).
+	resources int
+	// unitLimit is the room's per-player unit limit; zero is the rule
+	// set's default (session.OnlineMatchSetup.UnitLimit).
+	unitLimit int
 	// computers are the host's computer players in their stored order
 	// (session.OnlineComputersOf), every one hosted by seat 0. Every seat
 	// composes them after its present humans. A change replaces the slice,
@@ -85,8 +92,60 @@ func onlineSettingsOf(r session.MatchConfigRequest) onlineSettings {
 		location: r.Location, commanderDeath: r.CommanderDeath, mapping: r.Mapping,
 		lineOfSight: r.LineOfSight, losType: r.LOSType,
 		separateSight: !r.AlliedSight.Shared(true),
+		resources:     onlineResourcesOf(r),
+		unitLimit:     onlineUnitLimitOf(r),
 		computers:     session.OnlineComputersOf(r),
 	}
+}
+
+// onlineResourceSteps are the lobby's Resources choices, metal and energy
+// alike. The first is the skirmish default.
+var onlineResourceSteps = [...]int{session.SkirmishDefaultMetal, 2000, 5000, session.OnlineMaxResources}
+
+// onlineResourcesOf reads a skirmish configuration's room resources back from
+// its first row, which every row matches (session.NewOnlineMatchRequest);
+// the default reads as zero.
+func onlineResourcesOf(r session.MatchConfigRequest) int {
+	if r.SessionKind != session.MatchOnlineSkirmish || len(r.Seats) == 0 {
+		return 0
+	}
+	if m := int(r.Seats[0].Metal); m != session.SkirmishDefaultMetal {
+		return m
+	}
+	return 0
+}
+
+// onlineUnitLimitSteps are the lobby's Unit Limit choices: the Nanolathe
+// screen's limits (nlUnitLimits) without its Auto.
+var onlineUnitLimitSteps = nlUnitLimits[1:]
+
+// onlineUnitLimitOf reads a configuration's unit limit back. It is always
+// explicit: composing with it again resolves to the same limit under any
+// rule set (session.OnlineMatchSetup.UnitLimit).
+func onlineUnitLimitOf(r session.MatchConfigRequest) int {
+	return int(r.UnitLimit)
+}
+
+// onlineNextUnitLimit is the first step above the room's current limit,
+// wrapping to the smallest.
+func onlineNextUnitLimit(current int) int {
+	for _, v := range onlineUnitLimitSteps {
+		if v > current {
+			return v
+		}
+	}
+	return onlineUnitLimitSteps[0]
+}
+
+// onlineResourceStage is the Resources button's stage for a room's
+// resources: the matching step, or the default's.
+func onlineResourceStage(resources int) int {
+	for i, v := range onlineResourceSteps {
+		if v == resources {
+			return i
+		}
+	}
+	return 0
 }
 
 // onlinePlaceholderSeats seat a base configuration, which no battle composes:
@@ -201,7 +260,7 @@ func onlineConfig(cs *contentSet, cat *content.Catalog, settings onlineSettings,
 // other archives or loose files can change it.
 func onlineConfigOn(fs vfs.FSOps, cat *content.Catalog, settings onlineSettings, seats []session.OnlineSeat, frozen onlineFrozen) (session.EffectiveMatchConfig, error) {
 	setup := session.OnlineMatchSetup{Rules: settings.rules, Survival: settings.survival, MapName: settings.mapName, Seats: seats, Computers: settings.computers,
-		SimSeed: frozen.seeds[0], CRTSeed: frozen.seeds[1], SideCount: len(session.OnlineSides(cat))}
+		SimSeed: frozen.seeds[0], CRTSeed: frozen.seeds[1], SideCount: len(session.OnlineSides(cat)), Resources: settings.resources, UnitLimit: settings.unitLimit}
 	if settings.survival {
 		setup.SurvivalOptions = session.SurvivalOptions{Enabled: true, Pace: settings.pace, NoAir: settings.noAir, NoNaval: settings.noNaval}
 	}

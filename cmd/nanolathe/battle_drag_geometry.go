@@ -75,6 +75,44 @@ func dragBuildCells(start, end dragPoint, footX, footZ, gap int32, grid bool) []
 	return points
 }
 
+// dragBuildRing lays footprint anchors around a hovered unit for the X line
+// build's surround (DESIGN_INTERFACE_HUD_INPUT §3.11, Nanolathe host policy
+// after the TA Zero X placement's surround table, with FullRings on). The
+// unit's footprint starts at cell (gx, gz) and spans (a, b) cells; the
+// product spans (w, h); gap widens the enclosing rectangle on every side but
+// adds no space between neighbours along an edge. The runs go top, right,
+// bottom, left, each in the patch's direction.
+func dragBuildRing(gx, gz, a, b, w, h, gap int32) []dragPoint {
+	if a <= 0 || b <= 0 || w <= 0 || h <= 0 || gap < 0 {
+		return nil
+	}
+	ox, oz := gx-gap, gz-gap
+	a, b = a+2*gap, b+2*gap
+	nx, ny := a/w+1, b/h+1
+	if w < 3 && h < 3 {
+		if a%w != 0 {
+			nx++
+		}
+		if b%h != 0 {
+			ny++
+		}
+	}
+	points := make([]dragPoint, 0, 2*(nx+ny))
+	for i := range nx {
+		points = append(points, dragPoint{ox + w*i, oz - h})
+	}
+	for i := range ny {
+		points = append(points, dragPoint{ox + a, oz + h*i})
+	}
+	for i := range nx {
+		points = append(points, dragPoint{ox + a - w - w*i, oz + b})
+	}
+	for i := range ny {
+		points = append(points, dragPoint{ox - w, oz + b - h - h*i})
+	}
+	return points
+}
+
 func dragSigned(magnitude, direction int64) int64 {
 	if direction < 0 {
 		return -magnitude

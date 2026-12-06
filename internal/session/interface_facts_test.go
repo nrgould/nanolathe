@@ -259,7 +259,7 @@ func TestSessionRefusesLocalInterfaceKinds(t *testing.T) {
 // §7.3).
 func composeLocal(s *Session, local *hud.LocalInterface, f *frame.Frame) {
 	local.ComposeSelection(f)
-	hud.ComposeCommandPage(&f.CommandPage, f, s.Catalog, s.CommandPageProducts)
+	hud.ComposeCommandPage(&f.CommandPage, f, s.Catalog, s.CommandPageProducts, false)
 }
 
 // selectLocal is a client whose local selection is exactly us.

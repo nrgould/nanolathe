@@ -39,6 +39,11 @@ func (b *battleSession) applyBattleSchedule(intent ui.BattleScheduleIntent) {
 		if b.cl != nil {
 			b.cl.SetPresentationPaused(false)
 		}
+		// Speed is the relay's to change for every seat (DESIGN_MULTIPLAYER
+		// §4.4); pause stays unavailable online.
+		if intent.SpeedDelta != 0 {
+			b.requestOnlineSpeed(intent.SpeedDelta)
+		}
 		return
 	}
 	if intent.PauseSet {

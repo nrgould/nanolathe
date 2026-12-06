@@ -272,7 +272,7 @@ func TestComposeCommandPageFromTheLocalSelection(t *testing.T) {
 	l := NewLocalInterface()
 	l.ReplaceSelection([]pool.UnitRef{ref(1, 1)})
 	l.ComposeSelection(f)
-	ComposeCommandPage(&f.CommandPage, f, cat, products)
+	ComposeCommandPage(&f.CommandPage, f, cat, products, false)
 	page := f.CommandPage
 	if page.Builder != 1 || page.Page != 2 || page.PageCount != 3 || page.Stockpile != 4 || page.MoveStance != 1 ||
 		!slices.Equal(page.ProductKeys, []string{"g"}) || len(page.AllowedProducts) != 7 {
@@ -284,8 +284,45 @@ func TestComposeCommandPageFromTheLocalSelection(t *testing.T) {
 	}
 	l.ReplaceSelection([]pool.UnitRef{ref(1, 1), ref(2, 2)})
 	l.ComposeSelection(f)
-	ComposeCommandPage(&f.CommandPage, f, cat, products)
+	ComposeCommandPage(&f.CommandPage, f, cat, products, false)
 	if f.CommandPage.Builder != 0 || f.CommandPage.MoveStance != 3 {
 		t.Fatalf("mixed selection page %+v, want no builder and the disagreeing stance", f.CommandPage)
+	}
+}
+
+// A selection of one structure-builder or stockpile type keeps its build page
+// when the host admits group pages; the toy holds the whole group's rounds.
+// A mixed selection, a mobile constructor group or a refused group keeps the
+// retail generic page (DESIGN_INTERFACE_HUD_INPUT §3.13 "Group build pages").
+func TestComposeGroupBuildPage(t *testing.T) {
+	silo := &content.UnitDef{UnitName: "silo", BuildPageCount: 2}
+	silo.CanonicalKey = "silo"
+	crane := &content.UnitDef{UnitName: "crane", Builder: true, BMCode: 1, BuildPageCount: 2}
+	crane.CanonicalKey = "crane"
+	cat := &content.Catalog{Units: map[string]*content.UnitDef{"silo": silo, "crane": crane}}
+	f := &frame.Frame{Units: []frame.UnitView{
+		{Slot: 1, AllocationSerial: 1, DefName: "silo", StockpileRounds: 2},
+		{Slot: 2, AllocationSerial: 2, DefName: "silo", StockpileRounds: 3},
+		{Slot: 3, AllocationSerial: 3, DefName: "crane"},
+		{Slot: 4, AllocationSerial: 4, DefName: "crane"},
+	}}
+	l := NewLocalInterface()
+	compose := func(group bool, refs ...pool.UnitRef) frame.CommandPageView {
+		l.ReplaceSelection(refs)
+		l.ComposeSelection(f)
+		ComposeCommandPage(&f.CommandPage, f, cat, nil, group)
+		return f.CommandPage
+	}
+	if page := compose(true, ref(1, 1), ref(2, 2)); page.Builder != 1 || page.Stockpile != 5 || page.PageCount != 2 {
+		t.Fatalf("silo group page %+v, want the first silo's page holding 5 rounds", page)
+	}
+	if page := compose(false, ref(1, 1), ref(2, 2)); page.Builder != 0 {
+		t.Fatalf("group pages off: silo group page %+v", page)
+	}
+	if page := compose(true, ref(1, 1), ref(3, 3)); page.Builder != 0 {
+		t.Fatalf("mixed selection page %+v", page)
+	}
+	if page := compose(true, ref(3, 3), ref(4, 4)); page.Builder != 0 {
+		t.Fatalf("mobile constructor group page %+v", page)
 	}
 }

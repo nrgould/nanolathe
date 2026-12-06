@@ -139,7 +139,24 @@ type OnlineMatchSetup struct {
 	// SideCount is how many sides the frozen catalog defines,
 	// len(OnlineSides(cat)). Every seat's Side must be below it.
 	SideCount int
+	// Resources is a skirmish room's starting metal and energy for every
+	// row, OnlineMinResources..OnlineMaxResources; zero is the skirmish
+	// default. Survival keeps the default (Nanolathe online policy: the
+	// skirmish screen's per-row resources, set room-wide by the host).
+	Resources int
+	// UnitLimit is the room's per-player unit limit, 20..3276; zero is the
+	// rule set's default. It is the host's choice, layered as a player's
+	// unit-limit override is offline: Strict 3.1 takes it as the setup's
+	// limit, Modern and Community 3.9 as the top Community source.
+	UnitLimit int
 }
+
+// A room's starting resources share the skirmish screen's resource bounds
+// [08 "Skirmish configuration"].
+const (
+	OnlineMinResources = 200
+	OnlineMaxResources = 10000
+)
 
 // Rows is the configuration's row count for the setup: one human row per
 // seat, one computer row per computer and, in Survival, the attacker row
@@ -159,11 +176,12 @@ func (s OnlineMatchSetup) Rows() int {
 // SurvivalConfigFor builds it. A human row carries the participant identity
 // whose first byte is its slot plus one (room's own Participants are not
 // read), the seat's display name as its nickname — "Player n" for slot n-1
-// when it has none — the seat's side and colour, and the skirmish default
+// when it has none — the seat's side and colour, and the room's
 // resources. The nickname is configuration text every seat agrees through
 // the digest; battle entry names the human's player record with it. A
 // computer row is hosted by seat 0 and carries its controller, its own
-// difficulty, its side, an empty nickname and the default resources. A skirmish row's ally group is its team's (team t is
+// difficulty, its side and an empty nickname. Every skirmish row starts with
+// setup.Resources metal and energy, the default when it is zero. A skirmish row's ally group is its team's (team t is
 // group t-1, no team is the unassigned group); every survivor, computer
 // survivors included, shares the Survival team.
 //
@@ -180,8 +198,9 @@ func (s OnlineMatchSetup) Rows() int {
 // 3.1's is the zero table whatever the sources, Community 3.9 and Modern
 // layer the sources as NewMatchConfigRequest does — and gives each human row
 // the set's default builder options unless options carries a preference. The
-// rule words and the unit limit are the single-player skirmish defaults, as
-// DirectSkirmishConfig writes them; options and room are as
+// rule words are the single-player skirmish defaults, as DirectSkirmishConfig
+// writes them, and so is the unit limit unless setup.UnitLimit names one,
+// which also overrides the Community table's; options and room are as
 // NewMatchConfigRequest takes them. room.MapSchema must be the schema the
 // map-entry code selects for setup.Rows() players; OnlineMapSchema resolves
 // it.
@@ -206,6 +225,13 @@ func NewOnlineMatchRequest(setup OnlineMatchSetup, options SkirmishEntryOptions,
 	if n < matchMinSeats || n > most {
 		return MatchConfigRequest{}, matchFieldError("setup.seats", fmt.Sprintf("%d..%d seats", matchMinSeats, most))
 	}
+	if setup.Resources != 0 && (setup.Resources < OnlineMinResources || setup.Resources > OnlineMaxResources) {
+		return MatchConfigRequest{}, matchFieldError("setup.resources", fmt.Sprintf("0 for the default or %d..%d", OnlineMinResources, OnlineMaxResources))
+	}
+	metal, energy := SkirmishDefaultMetal, SkirmishDefaultEnergy
+	if setup.Resources != 0 && !setup.Survival {
+		metal, energy = setup.Resources, setup.Resources
+	}
 	if n+len(setup.Computers) > most {
 		return MatchConfigRequest{}, matchFieldError("setup.computers", fmt.Sprintf("at most %d players, seats and computers together", most))
 	}
@@ -220,6 +246,14 @@ func NewOnlineMatchRequest(setup OnlineMatchSetup, options SkirmishEntryOptions,
 		return MatchConfigRequest{}, matchFieldError("setup.mapName", "a map name")
 	}
 	cfg := DirectSkirmishConfig(setup.MapName)
+	if setup.UnitLimit != 0 {
+		if setup.UnitLimit < matchMinUnitLimit || setup.UnitLimit > matchMaxUnitLimit {
+			return MatchConfigRequest{}, matchFieldError("setup.unitLimit", fmt.Sprintf("0 for the default or %d..%d", matchMinUnitLimit, matchMaxUnitLimit))
+		}
+		cfg.UnitLimit = setup.UnitLimit
+		limit := setup.UnitLimit
+		options.CommunitySources.Player.UnitLimit = &limit
+	}
 	cfg.Gameplay = gameplay.Mode(set.Name)
 	cfg.RNGSimSeed, cfg.RNGCrtSeed = setup.SimSeed, setup.CRTSeed
 	players := make([]SkirmishPlayer, n, n+len(setup.Computers))
@@ -251,8 +285,8 @@ func NewOnlineMatchRequest(setup OnlineMatchSetup, options SkirmishEntryOptions,
 			Side:       int(seat.Side),
 			Color:      int(seat.Color),
 			AllyGroup:  onlineAllyGroup(seat.Team),
-			Metal:      SkirmishDefaultMetal,
-			Energy:     SkirmishDefaultEnergy,
+			Metal:      metal,
+			Energy:     energy,
 			Nickname:   name,
 		}
 		room.Participants[i] = MatchParticipantID{byte(i + 1)}
@@ -282,8 +316,8 @@ func NewOnlineMatchRequest(setup OnlineMatchSetup, options SkirmishEntryOptions,
 			Side:       int(c.Side),
 			Color:      int(colors[k]),
 			AllyGroup:  onlineAllyGroup(c.Team),
-			Metal:      SkirmishDefaultMetal,
-			Energy:     SkirmishDefaultEnergy,
+			Metal:      metal,
+			Energy:     energy,
 			AI:         c.Kind,
 		})
 	}

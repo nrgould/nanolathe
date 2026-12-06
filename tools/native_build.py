@@ -4,7 +4,7 @@ The build reproduces the source installer (tools/installer/install.sh, which
 Mac and Linux players run) exactly, because online rooms admit only stamped
 builds and two players match only when their stamps do
 (docs/DESIGN_MULTIPLAYER.md §8.7): it downloads the Go release that
-https://nanolathe.gg/install/release.txt pins and verifies its archive hash,
+https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt pins and verifies its archive hash,
 downloads the commit's archive from codeload, stamps it with stampgen using
 the installer's arguments and all six admitted toolchain hashes, and builds
 with the installer's flags. Go builds the same executable on any host, so one
@@ -40,7 +40,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-MANIFEST_URL = "https://nanolathe.gg/install/release.txt"
+MANIFEST_URL = "https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt"
 
 # The installers' build arguments and the stamp's admitted toolchains.
 BUILD_ARGS = ("-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "./cmd/nanolathe")
@@ -356,7 +356,7 @@ def package(args):
 
 def build_main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "nanolathe-gg/nanolathe"),
+    parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "nrgould/nanolathe"),
                         help="owner/name whose codeload archive is built, default $GITHUB_REPOSITORY")
     parser.add_argument("--revision", required=True, help="the full commit to build")
     parser.add_argument("--version", help="the Windows file version A.B.C.D; default the highest vX.Y.Z tag "

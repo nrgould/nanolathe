@@ -64,6 +64,10 @@ type battleCommandDrag struct {
 	dragged, grid  bool
 	path           []dragPoint
 	sites          []dragBuildSite
+	// line marks the X line build (battle_line_build.go): X held, not the
+	// button, keeps it alive. anchored says a segment has a start; rejoin
+	// drops the start cell, which the previous segment already queued.
+	line, anchored, rejoin bool
 }
 
 func (b *battleSession) beginCommandDrag(cl *client.Client, mouse input.MouseState, modifiers input.Modifiers) bool {
@@ -149,6 +153,9 @@ func (b *battleSession) serviceCommandDrag(in *input.State, cl *client.Client, m
 	if d == nil {
 		return false
 	}
+	if d.line {
+		return b.serviceLineBuild(in, cl, mouse, modifiers)
+	}
 	state := &b.battleState().Input
 	f, ok := b.currentSnapshot()
 	cancelled := !ok || cl == nil || !cl.Enhanced() || !cl.IsFocused() || b.palettePointerOwned ||
@@ -229,24 +236,7 @@ func (b *battleSession) serviceCommandDrag(in *input.State, cl *client.Client, m
 	} else {
 		switch d.latch {
 		case input.LatchMobileBuild:
-			accepted := false
-			for _, site := range d.sites {
-				if !site.valid && !site.cancel {
-					continue
-				}
-				// A new site appends without the repeated-site toggle; a cancel
-				// site sends exactly the queued command a Shift-click there
-				// sends, whose toggle removes the queued build [07 R-P0-11 §6].
-				queued, appendOnly := modifiers.Shift || accepted, true
-				if site.cancel {
-					queued, appendOnly = true, false
-				}
-				wx, wz := world.PlacementCenter(site.cell.x, site.cell.z, state.BuildFootX, state.BuildFootZ)
-				if b.dispatchMobileBuildFacing(d.product, wx, numeric.FixedFromInt(int64(site.height)), wz, queued, appendOnly, d.facing) == nil {
-					accepted = true
-				}
-			}
-			if !accepted {
+			if !b.dispatchBuildSites(d, modifiers.Shift) {
 				b.playUICue(cl, "notoktobuild")
 				return true
 			}
@@ -305,48 +295,7 @@ func (b *battleSession) updateCommandDrag(cl *client.Client, mx, my int32, modif
 		if !d.dragged {
 			end = d.start
 		}
-		cells := dragBuildCells(d.start, end, state.BuildFootX, state.BuildFootZ, b.buildDragGap, d.grid)
-		reserved, complete := b.resourceReservations()
-		def, _ := b.cat.Unit(d.product)
-		d.facing = b.communityPlacementFacing(def)
-		// Only a queued (Shift) release runs the toggle, as with the click.
-		var queue []dragQueuedBuild
-		if modifiers.Shift {
-			if f, ok := b.currentSnapshot(); ok {
-				queue = b.dragCancelQueue(f, d.builder)
-			}
-		}
-		d.sites = d.sites[:0]
-		for _, cell := range cells {
-			result, err := b.checkProductPlacement(cell.x, cell.z, def, state.BuildFootX, state.BuildFootZ, uint16(d.builder))
-			if err == nil && len(queue) != 0 {
-				// The click admits a site only when placement accepts it,
-				// and so does its cancellation. Before the gesture becomes a
-				// drag it is still that click, whose match ignores the product.
-				wx, wz := world.PlacementCenter(cell.x, cell.z, state.BuildFootX, state.BuildFootZ)
-				if i := dragCancelMatch(queue, wx, wz, d.product, !d.dragged); i >= 0 {
-					n := &queue[i]
-					n.taken = true
-					site := dragBuildSite{cell: cell, height: result.SiteHeight, cancel: true, cancelledHeight: int32(n.goalY.Floor())}
-					site.cancelled = resourceRect{cell.x, cell.z, state.BuildFootX, state.BuildFootZ}
-					if n.footX > 0 && n.footZ > 0 {
-						x, z := world.PlacementAnchor(n.goalX, n.goalZ, n.footX, n.footZ)
-						site.cancelled = resourceRect{x, z, n.footX, n.footZ}
-					}
-					d.sites = append(d.sites, site)
-					continue
-				}
-			}
-			valid := err == nil && complete
-			rect := resourceRect{cell.x, cell.z, state.BuildFootX, state.BuildFootZ}
-			for _, r := range reserved {
-				if rect.overlaps(r) {
-					valid = false
-					break
-				}
-			}
-			d.sites = append(d.sites, dragBuildSite{cell: cell, height: result.SiteHeight, valid: valid})
-		}
+		b.buildDragSites(d, dragBuildCells(d.start, end, state.BuildFootX, state.BuildFootZ, b.buildDragGap, d.grid), modifiers.Shift)
 		return
 	}
 	if d.latch == input.LatchMove || d.latch == input.LatchNormal {
@@ -358,6 +307,105 @@ func (b *battleSession) updateCommandDrag(cl *client.Client, mx, my int32, modif
 			}
 		}
 	}
+}
+
+// buildDragSites validates a build gesture's candidate anchors in order and
+// stores them as d.sites: a build row or grid, or an X line or ring (§3.11).
+// With shift, as at a queued release, a site over the builder's own queued
+// build of the product is a cancel site. A site overlapping an earlier
+// accepted site of the same gesture is red, as is one over a reservation.
+func (b *battleSession) buildDragSites(d *battleCommandDrag, cells []dragPoint, shift bool) {
+	state := &b.battleState().Input
+	reserved, complete := b.resourceReservations()
+	def, _ := b.cat.Unit(d.product)
+	d.facing = b.communityPlacementFacing(def)
+	// Only a queued (Shift) release runs the toggle, as with the click.
+	var queue []dragQueuedBuild
+	if shift {
+		if f, ok := b.currentSnapshot(); ok {
+			queue = b.dragCancelQueue(f, d.builder)
+		}
+	}
+	d.sites = d.sites[:0]
+	for _, cell := range cells {
+		result, err := b.checkProductPlacement(cell.x, cell.z, def, state.BuildFootX, state.BuildFootZ, uint16(d.builder))
+		if err == nil && len(queue) != 0 {
+			// The click admits a site only when placement accepts it,
+			// and so does its cancellation. Before the gesture becomes a
+			// drag it is still that click, whose match ignores the product.
+			wx, wz := world.PlacementCenter(cell.x, cell.z, state.BuildFootX, state.BuildFootZ)
+			if i := dragCancelMatch(queue, wx, wz, d.product, !d.dragged); i >= 0 {
+				n := &queue[i]
+				n.taken = true
+				site := dragBuildSite{cell: cell, height: result.SiteHeight, cancel: true, cancelledHeight: int32(n.goalY.Floor())}
+				site.cancelled = resourceRect{cell.x, cell.z, state.BuildFootX, state.BuildFootZ}
+				if n.footX > 0 && n.footZ > 0 {
+					x, z := world.PlacementAnchor(n.goalX, n.goalZ, n.footX, n.footZ)
+					site.cancelled = resourceRect{x, z, n.footX, n.footZ}
+				}
+				d.sites = append(d.sites, site)
+				continue
+			}
+		}
+		valid := err == nil && complete
+		rect := resourceRect{cell.x, cell.z, state.BuildFootX, state.BuildFootZ}
+		for _, r := range reserved {
+			if rect.overlaps(r) {
+				valid = false
+				break
+			}
+		}
+		// Rows and grids never overlap themselves; a ring's extra corner
+		// site can, and the later one would only be refused when built.
+		for _, prior := range d.sites {
+			if valid && prior.valid && rect.overlaps(resourceRect{prior.cell.x, prior.cell.z, state.BuildFootX, state.BuildFootZ}) {
+				valid = false
+			}
+		}
+		d.sites = append(d.sites, dragBuildSite{cell: cell, height: result.SiteHeight, valid: valid})
+	}
+}
+
+// dispatchBuildSites sends each accepted site of a build gesture in order and
+// reports whether any was accepted. A new site appends without the
+// repeated-site toggle; unless shift, the first one replaces the builder's
+// orders. A cancel site sends exactly the queued command a Shift-click there
+// sends, whose toggle removes the queued build [07 R-P0-11 §6]. Online, a
+// long gesture is paced through the group outbox (DESIGN_MULTIPLAYER
+// §16.5.1 "Limits").
+func (b *battleSession) dispatchBuildSites(d *battleCommandDrag, shift bool) bool {
+	state := &b.battleState().Input
+	f, ok := b.currentSnapshot()
+	if !ok {
+		return false
+	}
+	builder := f.CommandPage.Builder
+	if v, found := snapshotUnitByHandle(f, builder); !found || b.sess == nil || v.Owner != b.sess.LocalOwner || !b.snapshotBuilder(v) {
+		return false
+	}
+	n := 0
+	for _, site := range d.sites {
+		if site.valid || site.cancel {
+			n++
+		}
+	}
+	accepted := false
+	for _, site := range d.sites {
+		if !site.valid && !site.cancel {
+			continue
+		}
+		queued, appendOnly := shift || accepted, true
+		if site.cancel {
+			queued, appendOnly = true, false
+		}
+		wx, wz := world.PlacementCenter(site.cell.x, site.cell.z, state.BuildFootX, state.BuildFootZ)
+		if b.dispatchGroupCommand(n, session.HumanCommand{Kind: session.HumanMobileBuild, MobileBuild: session.HumanMobileBuildCommand{
+			Facing: d.facing, Builder: builder, Product: d.product, WX: wx, WY: numeric.FixedFromInt(int64(site.height)), WZ: wz, Queued: queued, AppendOnly: appendOnly,
+		}}) == nil {
+			accepted = true
+		}
+	}
+	return accepted
 }
 
 // buildDragWheelOwned reports whether the wheel sets the build-drag gap rather
@@ -435,7 +483,7 @@ func (b *battleSession) buildDragGapKey(key input.Key) bool {
 // meet: a truncated published queue, or any typed command still awaiting its
 // tick, since that command may edit the queue first. Both clear within a tick.
 func (b *battleSession) dragCancelQueue(f *committedframe.Frame, builder pool.Handle) []dragQueuedBuild {
-	if f == nil || b.cat == nil || b.sess == nil || len(b.sess.PendingHumanCommands()) != 0 {
+	if f == nil || b.cat == nil || b.sess == nil || len(b.sess.PendingHumanCommands()) != 0 || len(b.groupOutbox) != 0 {
 		return nil
 	}
 	v, ok := snapshotUnitByHandle(f, builder)

@@ -12,12 +12,14 @@ import (
 	"image"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/nanolathe-gg/nanolathe/formats"
 	"github.com/nanolathe-gg/nanolathe/internal/camera"
 	"github.com/nanolathe-gg/nanolathe/internal/client"
@@ -97,6 +99,23 @@ type onlineNetStats struct {
 	haveWorst                    bool
 	summarized                   bool
 	traffic                      []onlineTrafficSample // counter readings over onlineTrafficWindow
+
+	// The periodic timing line's period (timingLine): when it began, the
+	// tick and stall counts then, the pump wall time and ticks since, the
+	// longest pump, and per human seat how far behind it fell at most and
+	// how long the relay held the match for it. observed is the previous
+	// observe, which weighs the holding time.
+	period           time.Time
+	periodTick       uint32
+	periodStalls     int
+	periodStalled    time.Duration
+	simTotal, simMax time.Duration
+	simTicks         int
+	behind           []uint32
+	held             []time.Duration
+	observed         time.Time
+	periodGCs        uint32
+	periodGCPause    time.Duration
 }
 
 type onlineAssigned struct {
@@ -193,6 +212,7 @@ func (n *onlineNetStats) observe(sess *session.Session, now time.Time) {
 			n.stalled += gap
 		}
 		ran := int(tick - n.lastTickNo)
+		n.simTicks += ran
 		for range ran {
 			n.recent = append(n.recent, now)
 		}
@@ -225,6 +245,7 @@ func (n *onlineNetStats) observe(sess *session.Session, now time.Time) {
 			n.traffic = n.traffic[1:]
 		}
 	}
+	n.observeHolding(now)
 	if !n.firstTick.IsZero() && now.Sub(n.window) >= time.Second && !sess.OnlineBattleEnded() {
 		rate := float64(n.windowTicks) / now.Sub(n.window).Seconds()
 		if !n.haveWorst || rate < n.worstRate {
@@ -330,16 +351,7 @@ func (n *onlineNetStats) overlay(sess *session.Session) onlineNetOverlay {
 	// every playing seat is as far behind, as while the opening holds them
 	// all, no seat holds the others back.
 	sealed := progress.Sealed
-	slowest, fastest, playing := uint32(0), uint32(0), false
-	for slot := 0; slot < n.humans && slot < len(progress.Seats); slot++ {
-		if s := progress.Seats[slot]; s.Playing {
-			if !playing {
-				slowest, fastest = s.Acked, s.Acked
-			}
-			slowest, fastest, playing = min(slowest, s.Acked), max(fastest, s.Acked), true
-		}
-	}
-	holding := playing && fastest > slowest && sealed >= slowest && sealed-slowest >= onlineRelayLead
+	slowest, holding := onlineRelayHolding(progress, n.humans)
 	for slot := range n.humans {
 		row := onlineNetSeat{cells: []string{onlineSeatName(onlinePlayerName(sess, slot), slot, n.slot), onlineSeatResult(sess, slot), "--", "--"}}
 		if slot < len(progress.Seats) {
@@ -480,6 +492,138 @@ func (n *onlineNetStats) summary(sess *session.Session, ending string) string {
 	}
 	fmt.Fprintf(&b, "; stalls %d (%.1f s)", n.stalls, n.stalled.Seconds())
 	return b.String()
+}
+
+// onlineRelayHolding is the slowest playing seat's acknowledgement and
+// whether the relay holds the match for that seat: it seals no grant more than
+// onlineRelayLead ticks past it. When every playing seat is as far behind, as
+// while the opening holds them all, no seat holds the others back.
+func onlineRelayHolding(progress relay.HostedMatchProgress, humans int) (slowest uint32, holding bool) {
+	fastest, playing := uint32(0), false
+	for slot := 0; slot < humans && slot < len(progress.Seats); slot++ {
+		if s := progress.Seats[slot]; s.Playing {
+			if !playing {
+				slowest, fastest = s.Acked, s.Acked
+			}
+			slowest, fastest, playing = min(slowest, s.Acked), max(fastest, s.Acked), true
+		}
+	}
+	sealed := progress.Sealed
+	return slowest, playing && fastest > slowest && sealed >= slowest && sealed-slowest >= onlineRelayLead
+}
+
+// observeHolding notes, from the relay's newest match report, how far each
+// playing seat is behind and charges the time since the previous observe to
+// the seat the relay is holding the match for.
+func (n *onlineNetStats) observeHolding(now time.Time) {
+	since := time.Duration(0)
+	if !n.observed.IsZero() {
+		since = now.Sub(n.observed)
+	}
+	n.observed = now
+	r, ok := n.Client.(onlineProgressReporter)
+	if !ok {
+		return
+	}
+	progress, reported := r.Progress()
+	if !reported {
+		return
+	}
+	if n.behind == nil {
+		n.behind, n.held = make([]uint32, n.humans), make([]time.Duration, n.humans)
+	}
+	slowest, holding := onlineRelayHolding(progress, n.humans)
+	for slot := 0; slot < n.humans && slot < len(progress.Seats); slot++ {
+		s := progress.Seats[slot]
+		if !s.Playing {
+			continue
+		}
+		n.behind[slot] = max(n.behind[slot], progress.Sealed-min(s.Acked, progress.Sealed))
+		if holding && s.Acked == slowest {
+			n.held[slot] += since
+		}
+	}
+}
+
+// noteSimulation adds one pump's wall time to the period's simulation cost.
+func (n *onlineNetStats) noteSimulation(d time.Duration) {
+	if n == nil {
+		return
+	}
+	n.simTotal += d
+	n.simMax = max(n.simMax, d)
+}
+
+// onlineTimingEvery is the spacing of the periodic timing line: often enough
+// to place a slowdown within a match, rare enough that a long match's log
+// stays short. A host reporting interval, not a simulation value.
+const onlineTimingEvery = 10 * time.Second
+
+// onlineTimingMemory is the process memory a timing line reports.
+type onlineTimingMemory struct {
+	heap, sys uint64
+	gcs       uint32
+	gcPause   time.Duration // total over the process
+}
+
+func readOnlineTimingMemory() onlineTimingMemory {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return onlineTimingMemory{heap: m.HeapAlloc, sys: m.Sys, gcs: m.NumGC, gcPause: time.Duration(m.PauseTotalNs)}
+}
+
+// onlineLiveUnits is every player's live unit count.
+func onlineLiveUnits(sess *session.Session) int {
+	total := 0
+	for player := range 10 {
+		total += sess.Units.LiveCountForPlayer(player)
+	}
+	return total
+}
+
+// timingLine is the periodic line on standard error, due once
+// onlineTimingEvery has passed since the last, which it then follows with a
+// new period. It says which machine slows a match: this one's pump cost per
+// tick against the tick budget at the room's speed (1..20, 10 normal), and,
+// from the relay's report, how far each seat fell behind and how long the
+// relay held the match for it. Like the summary it is host timing only [I6].
+func (n *onlineNetStats) timingLine(sess *session.Session, now time.Time, speed int, fps float64, mem func() onlineTimingMemory) (string, bool) {
+	if n == nil || sess == nil || sess.Clock == nil || n.firstTick.IsZero() || sess.OnlineBattleEnded() {
+		return "", false
+	}
+	if !n.period.IsZero() && now.Sub(n.period) < onlineTimingEvery {
+		return "", false
+	}
+	m := mem()
+	tick := sess.Clock.GlobalTick
+	line, due := "", !n.period.IsZero()
+	if due {
+		elapsed := now.Sub(n.period).Seconds()
+		if speed < 1 || speed > 20 {
+			speed = 10
+		}
+		budget := onlineMillis(onlineGrantInterval) * 10 / float64(speed)
+		var b strings.Builder
+		fmt.Fprintf(&b, "nanolathe: online timing: %s in, tick %d, speed %d: %.1f ticks/s, stalls %d (%.1f s)",
+			now.Sub(n.firstTick).Round(time.Second), tick, speed, float64(tick-n.periodTick)/elapsed,
+			n.stalls-n.periodStalls, (n.stalled - n.periodStalled).Seconds())
+		if n.simTicks > 0 {
+			fmt.Fprintf(&b, "; sim %.1f ms/tick of %.1f, longest pump %.0f ms", millis(n.simTotal)/float64(n.simTicks), budget, millis(n.simMax))
+		}
+		fmt.Fprintf(&b, "; %.0f fps; %d units; heap %s of %s, %d GCs paused %.1f ms",
+			fps, onlineLiveUnits(sess), onlineBytes(m.heap), onlineBytes(m.sys), m.gcs-n.periodGCs, millis(m.gcPause-n.periodGCPause))
+		for slot := 0; slot < n.humans && slot < len(n.behind); slot++ {
+			fmt.Fprintf(&b, "; %s behind up to %d, held %.1f s", onlineSeatName(onlinePlayerName(sess, slot), slot, n.slot), n.behind[slot], n.held[slot].Seconds())
+		}
+		line = b.String()
+	}
+	n.period, n.periodTick = now, tick
+	n.periodStalls, n.periodStalled = n.stalls, n.stalled
+	n.simTotal, n.simMax, n.simTicks = 0, 0, 0
+	clear(n.behind)
+	clear(n.held)
+	n.periodGCs, n.periodGCPause = m.gcs, m.gcPause
+	return line, due
 }
 
 // onlineBytes is a byte total in kilobytes, or megabytes from one megabyte.
@@ -666,6 +810,17 @@ func (h *retailBattleHUD) drawOnlineNetwork(c *client.Client, b *battleSession) 
 			row(seat.cells, x, y, color)
 			y += l.step
 		}
+	}
+}
+
+// logOnlineTiming writes the periodic timing line (timingLine) when it is due.
+func (b *battleSession) logOnlineTiming(now time.Time) {
+	if b.multiplayer == nil || b.multiplayer.net == nil {
+		return
+	}
+	speed, _ := b.onlineRoomSpeed()
+	if line, ok := b.multiplayer.net.timingLine(b.sess, now, speed, ebiten.ActualFPS(), readOnlineTimingMemory); ok {
+		fmt.Fprintln(os.Stderr, line)
 	}
 }
 

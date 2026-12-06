@@ -886,3 +886,92 @@ func TestOnlineRulesNamesChatCapture(t *testing.T) {
 	cl.Input().Mouse.SetPosition(0, 0)
 	shell.leaveOnlineLobby("")
 }
+
+// Two clients through a real local relay with the modern window's
+// asynchronous simulation: each host step joins the pump the previous step
+// launched, takes input, and launches the next, and one seat composes a frame
+// while its pump runs, as a window's Draw does. Both replicas reach the same
+// tick in agreement, with an order from each seat on the way.
+func TestOnlineLobbyTwoClientsAsyncRetail(t *testing.T) {
+	shells := onlineRetailRoom(t, 2, false, []uint8{0, 0})
+	clients := make([]*client.Client, len(shells))
+	for i, g := range shells {
+		cl, err := client.New(client.Options{Buffer: g.battle.sess.Snapshot, Width: retailScreenW, Height: retailScreenH})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cl.Close() })
+		installBattleClient(cl, g.battle)
+		cl.PrepareBattlePresentation()
+		cl.SetAsyncSimulation(true)
+		g.battle.cl = cl
+		clients[i] = cl
+	}
+	t.Cleanup(func() {
+		for i, g := range shells {
+			g.battle.stopSimulation(clients[i])
+		}
+	})
+	const ticks = 240
+	ordered := false
+	end := time.Now().Add(60 * time.Second)
+	for {
+		done := true
+		for i, g := range shells {
+			b, cl := g.battle, clients[i]
+			b.joinSimulation(cl)
+			b.syncSimulationMode(cl)
+			if b.sim == nil {
+				t.Fatal("online battle stepped on the game goroutine")
+			}
+			b.pumpLocalMultiplayer(cl)
+			if mp := b.multiplayer; mp == nil || mp.failure != nil {
+				t.Fatalf("multiplayer stopped: %v", mp.failure)
+			}
+			if !ordered && b.sess.Clock.GlobalTick >= 60 {
+				for _, u := range b.sess.Units.IterSliced() {
+					if u.Alive && u.Owner == b.sess.LocalOwner {
+						if _, err := b.submitLocalMultiplayer(session.HumanCommand{Kind: session.HumanStop, Stop: session.HumanStopCommand{Handles: []pool.Handle{u.Handle}}}); err != nil {
+							t.Fatal(err)
+						}
+						break
+					}
+				}
+				ordered = i == len(shells)-1
+			}
+			b.launchSimulation(cl)
+			if i == 0 {
+				_ = cl.ComposeFrame()
+			}
+			done = done && b.sess != nil && b.sim != nil && b.sim.observedValid && b.sim.observedTick >= ticks
+		}
+		if done {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("ticks %d of %d", shells[0].battle.sim.observedTick, ticks)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	for i, g := range shells {
+		g.battle.stopSimulation(clients[i])
+	}
+	// Each replica stops wherever its last pump left it; compare at the same
+	// tick by pumping the one behind on this goroutine.
+	for range 1000 {
+		a, b := shells[0].battle.sess.Clock.GlobalTick, shells[1].battle.sess.Clock.GlobalTick
+		if a == b {
+			break
+		}
+		behind := shells[0]
+		if b < a {
+			behind = shells[1]
+		}
+		behind.battle.pumpMultiplayerTicks(nil)
+		time.Sleep(2 * time.Millisecond)
+	}
+	a, b := shells[0].battle.sess, shells[1].battle.sess
+	if a.Clock.GlobalTick != b.Clock.GlobalTick || a.UnitStateChecksum() != b.UnitStateChecksum() {
+		t.Fatalf("replicas disagree: ticks %d/%d", a.Clock.GlobalTick, b.Clock.GlobalTick)
+	}
+}

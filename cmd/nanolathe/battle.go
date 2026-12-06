@@ -34,6 +34,9 @@ import (
 // the integrated session (all twelve kernel phases) and the interaction state:
 // selection, order latch, and build placement.
 type battleSession struct {
+	// groupOutbox holds an online group build click's commands past the
+	// per-step budget (dispatchGroupCommand).
+	groupOutbox []session.HumanCommand
 	multiplayer *battleMultiplayer
 	// replay is this single-player battle's recording, finished at teardown
 	// (replay_record.go); playback is the replay this battle plays instead
@@ -1400,6 +1403,11 @@ func (b *battleSession) viewerStep(delta float64, cl *client.Client) {
 		b.palettePointerOwned = unitInfoAtFrameStart && !unitInfoOpen()
 		if !unitInfoAtFrameStart && !tokenClaimed {
 			tokenClaimed = b.serviceZeroDragKey(in)
+		}
+		// X held with a structure armed is the line build, not On/off, and
+		// its key repeat leaves the gesture running (battle_line_build.go).
+		if !unitInfoAtFrameStart && !tokenClaimed && b.serviceLineBuildKey(in) {
+			tokenClaimed, gapKeyClaimed = true, true
 		}
 		// The player's key map rewrites the token everything below reads
 		// (keymap.go, DESIGN_INTERFACE_HUD_INPUT §3.6 "Rebinding").

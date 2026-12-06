@@ -1,6 +1,7 @@
 package ebitenapp
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nanolathe-gg/nanolathe/internal/gui"
@@ -193,9 +194,6 @@ func TestPasteInputReplacesCapturedEditorOnce(t *testing.T) {
 			if p.TextAt(0) != "+showranges" || p.EditorCaret() != len("old") {
 				t.Fatalf("paste text=%q caret=%d", p.TextAt(0), p.EditorCaret())
 			}
-			if shortcut == "command-v" && in.Kbd.KeyHeld(input.KeyCtrl) {
-				t.Fatal("Cmd alias synthesized Ctrl held state")
-			}
 			applyInput(in, sample)
 			if reads != 1 || in.PendingTokens() != 0 {
 				t.Fatalf("held paste repeated: reads=%d tokens=%v", reads, in.PeekTokens())
@@ -204,15 +202,23 @@ func TestPasteInputReplacesCapturedEditorOnce(t *testing.T) {
 	}
 }
 
-func TestCommandShortcutsDoNotBecomeGameKeys(t *testing.T) {
+// On macOS Cmd is Ctrl: Cmd+digit, Cmd+letter and Cmd+click reach the game
+// exactly as their Ctrl chords do, and no character leaks as text.
+func TestCommandActsAsControl(t *testing.T) {
 	in := input.NewState()
 	sample := sampledInput{command: true, characters: []rune{'a'}, clipboard: func() input.ClipboardText {
 		t.Fatal("clipboard read without paste request")
 		return input.ClipboardText{}
 	}}
-	sample.keys[input.KeyA], sample.keys[input.KeyLeft] = true, true
+	sample.keys[input.KeyA], sample.keys[input.Key1] = true, true
+	sample.buttons.Left = true
 	applyInput(in, sample)
-	if in.PendingTokens() != 0 || in.Kbd.KeyHeld(input.KeyCtrl) || in.Kbd.KeyDown(input.KeyA) || in.Kbd.KeyHeld(input.KeyLeft) {
-		t.Fatalf("Cmd shortcut escaped to game keys: tokens=%v", in.PeekTokens())
+	tokens := in.DrainTokens()
+	want := []input.Token{{Kind: input.TokenEdit, Key: input.KeyA, Ctrl: true}, {Kind: input.TokenEdit, Key: input.Key1, Ctrl: true}}
+	if !in.Kbd.KeyHeld(input.KeyCtrl) || len(tokens) != 2 || !slices.Contains(tokens, want[0]) || !slices.Contains(tokens, want[1]) {
+		t.Fatalf("Cmd chords: ctrl held %v, tokens %+v, want %+v", in.Kbd.KeyHeld(input.KeyCtrl), tokens, want)
+	}
+	if event, ok := in.CurrentPointer(); !ok || !event.Modifiers.Ctrl {
+		t.Fatalf("Cmd-click is not a Ctrl-click: %+v", event)
 	}
 }

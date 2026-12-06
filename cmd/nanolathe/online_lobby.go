@@ -43,6 +43,13 @@ const (
 	// lobbyRules is the host's rule-set control under its lobbyRulesLabel.
 	lobbyRules      = "RULES"
 	lobbyRulesLabel = "RULESLABEL"
+	// lobbyResources is a skirmish room's starting metal and energy, which
+	// takes the Naval Waves slot only a Survival room shows.
+	lobbyResources      = "RESOURCES"
+	lobbyResourcesLabel = "RESOURCESLABEL"
+	// lobbyUnitLimit is the room's unit limit, under the map name.
+	lobbyUnitLimit      = "UNITLIMIT"
+	lobbyUnitLimitLabel = "UNITLIMITLABEL"
 	// lobbyChatLine is the chat's text line (online_lobby_chat.go).
 	lobbyChatLine = "CHATLINE"
 	// lobbyLevel names a row's difficulty caption, lobbyLevel+"n" over
@@ -258,6 +265,11 @@ func buildOnlineLobbyWindow(window *gui.Window) {
 	added = append(added, alliedSightGadgets(window, x0)...)
 	rules := button(lobbyRules, gameplayLabel(gameplay.Modern), x0+2*pitch, buttonY)
 	added = append(added, label(lobbyRulesLabel, "Rules", x0+2*pitch, labelY, 117), rules)
+	resources := button(lobbyResources, strconv.Itoa(onlineResourceSteps[0]), x0+pitch, buttonY)
+	added = append(added, label(lobbyResourcesLabel, "Resources", x0+pitch, labelY, 117), resources)
+	// The background is bare under the Current Map box, left of Ready.
+	limit := button(lobbyUnitLimit, strconv.Itoa(session.SkirmishDefaultUnitLimit), x0, 421)
+	added = append(added, label(lobbyUnitLimitLabel, "Unit Limit", x0, 405, 117), limit)
 	added = append(added,
 		label(lobbyRoomLabel, "Room code", 300, 12, 160),
 		label(lobbyCode, "", 300, 28, 170),
@@ -854,6 +866,27 @@ func (g *gameShell) refreshOnlineLobbySettings(host bool) {
 	p.SetActive(alliedSightLabel, offered)
 	p.SetStageAt(p.Index(alliedSightButton), boolInt(!set.separateSight))
 	p.SetHelp(alliedSightButton, alliedSightHelp(!set.separateSight))
+	p.SetActive(lobbyResources, !set.survival)
+	p.SetActive(lobbyResourcesLabel, !set.survival)
+	resources := onlineResourceSteps[onlineResourceStage(set.resources)]
+	p.SetText(lobbyResources, strconv.Itoa(resources))
+	resourcesHelp := fmt.Sprintf("Every player starts with %d metal and %d energy.", resources, resources)
+	if host {
+		resourcesHelp = "Click to change. " + resourcesHelp
+	}
+	p.SetHelp(lobbyResources, resourcesHelp)
+	p.SetHelp(lobbyResourcesLabel, resourcesHelp)
+	// The composed configuration's limit is what applies.
+	limit := int(r.baseReq.UnitLimit)
+	p.SetActive(lobbyUnitLimit, limit != 0)
+	p.SetActive(lobbyUnitLimitLabel, limit != 0)
+	p.SetText(lobbyUnitLimit, strconv.Itoa(limit))
+	limitHelp := fmt.Sprintf("Each player may have at most %d units.", limit)
+	if host {
+		limitHelp = "Click to change. " + limitHelp
+	}
+	p.SetHelp(lobbyUnitLimit, limitHelp)
+	p.SetHelp(lobbyUnitLimitLabel, limitHelp)
 	p.SetText(lobbyLocLabel, "Location")
 	if set.survival {
 		p.SetText(lobbyLocLabel, "Wave Pace")
@@ -894,7 +927,7 @@ func (g *gameShell) refreshOnlineLobbySettings(host bool) {
 	p.SetStageAt(p.Index(survivalPaceButton), clampMenuStage(int(set.pace), 3))
 	p.SetStageAt(p.Index(survivalAirButton), boolInt(set.noAir))
 	p.SetStageAt(p.Index(survivalSeaButton), boolInt(set.noNaval))
-	for _, name := range []string{lobbyGameType, "StartLocation", "CommanderDeath", "Mapping", "LineOfSight", survivalPaceButton, survivalAirButton, survivalSeaButton, alliedSightButton, "SelectMap"} {
+	for _, name := range []string{lobbyGameType, "StartLocation", "CommanderDeath", "Mapping", "LineOfSight", survivalPaceButton, survivalAirButton, survivalSeaButton, alliedSightButton, lobbyResources, lobbyUnitLimit, "SelectMap"} {
 		retailGreyGadget(p.Window, name, !host)
 	}
 }
@@ -1080,6 +1113,17 @@ func (g *gameShell) activateOnlineLobbyGadget(name string) bool {
 			return true
 		}
 		set.separateSight = !set.separateSight
+	case lobbyUnitLimit:
+		set.unitLimit = onlineNextUnitLimit(int(r.baseReq.UnitLimit))
+	case lobbyResources:
+		if set.survival {
+			return true
+		}
+		next := onlineResourceSteps[(onlineResourceStage(set.resources)+1)%len(onlineResourceSteps)]
+		set.resources = 0
+		if next != session.SkirmishDefaultMetal {
+			set.resources = next
+		}
 	case lobbyRules:
 		lowest := onlineLowestRulesStage(g.cs)
 		if set.rules = onlineNextRules(set.rules, 1, lowest); set.rules == r.settings.rules {

@@ -19,7 +19,7 @@ import (
 )
 
 // DefaultAPI is the repository whose releases the launcher installs.
-const DefaultAPI = "https://api.github.com/repos/nanolathe-gg/nanolathe"
+const DefaultAPI = "https://api.github.com/repos/nrgould/nanolathe"
 
 // The assets every native release carries (tools/native_build.py ASSETS).
 const (

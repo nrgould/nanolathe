@@ -1827,9 +1827,15 @@ the standard library reaches, so they run the session's clipboard program:
 `wl-paste` under Wayland, then `xclip` or `xsel` under X11. A read keeps at
 most 64 KiB and waits at most about a second across the programs it tries; a
 missing program, a failure or `xsel`'s empty output (which cannot be told
-from no text) reads as unavailable. Cmd+V is an authorized host shortcut alias
-in both gameplay modes, with no synthetic Ctrl held state and no other Cmd
-shortcuts translated into game keyboard tokens. The host removes any companion V character from paste.
+from no text) reads as unavailable. On macOS Cmd is a host alias for Ctrl in
+every gameplay mode (requested input policy, 2026-12-05): the adapter sets
+Ctrl's held state, Cmd chords become their Ctrl tokens (Cmd+V the paste,
+Cmd+1 the group assignment, Cmd+Z the same-type selection) and Cmd-clicks
+carry Ctrl, as Mac ports of PC games commonly do, because Mission Control may
+own Ctrl+digit and Ctrl+arrow. Ctrl keeps working. Cmd adds no characters,
+and the application menu still takes Cmd+Q, Cmd+H and Ctrl+Cmd+F before the
+game sees them. `TestCommandActsAsControl` locks the alias. The host removes
+any companion V character from paste.
 
 The portable text boundary currently accepts ASCII bytes unchanged, including
 control bytes, and stops at the first NUL. It rejects an entire non-ASCII payload
@@ -3993,6 +3999,55 @@ candidate anchors. `TestDragBuildGap`, `TestCommandDragWheelSetsBuildGap` and
 scrolling, the Shift wheel, the gap keys and their rebinding, the bound and
 the released row.
 
+**X line build (requested input policy, 2026-12-05).** The TA Zero patch's
+X placement is available as a mode of the build drag, after its traced event
+contract ([TA Zero engine, X placement](../research/extensions/ta-zero-engine.md#x-placement-established-shipped-contract)).
+It is host input in every gameplay mode: it only sends ordinary build
+commands. `presentation.lineBuild`, default on and normalized as a low-bit
+toggle, enables it; the Nanolathe controls screen shows it on its Mouse tab
+below *Group build* (*X line build*). Off, X stays retail's On/off key.
+
+With the Enhanced renderer, a structure armed and the pointer over the
+viewport, holding the physical X key (Ctrl up) opens the gesture, with or
+without Shift; no press is needed. While a structure is armed the leading
+plain `x`/`X` token is claimed before the key map and the palette, so X does
+not toggle On/off and its key repeat does not end the gesture. Then:
+
+* With no segment, the preview is the one site a press would start at, or,
+  over a unit the ordinary picker finds (any owner), the ring around it. A
+  press over a unit queues the ring; elsewhere it starts a segment and queues
+  nothing.
+* With a segment, moving the pointer redraws the row from its start; the
+  button need not stay down. The next press queues the row and starts the
+  next segment where it ended, leaving out that joint site, which the row
+  just queued (a second queued click there would toggle it off).
+* Right press drops the segment; X up abandons whatever is not queued and
+  leaves the structure armed; Escape cancels the placement; another key
+  ends the gesture and runs as its own command. Left release does nothing,
+  as in the patch.
+
+Every site goes out as a Shift click would: queued and appended, and, over
+the builder's own queued build of the product, the cancelling toggle above.
+Validation, reservations, the preview and the shared gap (wheel, `[` `]`,
+0 to 16, shown as `gap N`) are the build drag's. A ring uses the patch's
+surround table in cells: the unit's footprint widened by the gap on every
+side, runs top, right, bottom and left, with the patch's FullRings extra
+site on an edge whose length the product does not divide, for products under
+three cells; the gap adds no space between ring neighbours.
+
+Departures from the patch, all host policy: a row uses the build drag's row
+geometry rather than the patch's line rasteriser; the gap reaches 16 rather
+than 10 and steps on `[` `]` rather than Page Up/Down (which keep their build
+page actions); the patch's 2×2 reordering is not reproduced; the joint is
+not repeated; a site overlapping an earlier accepted site of the same
+gesture is red; X is the physical key and is not rebindable, like the Zero
+selection filter keys. Online, any build gesture's sites (rows, grids, lines
+and rings) go out through the group outbox, sixteen per host step once more
+than sixteen are waiting (§3.13 "Group build pages"), and cancellation is
+off while it drains. `TestDragBuildRing`, `TestLineBuildSegments`,
+`TestLineBuildRingAroundUnit` and `TestLineBuildKeyClaim` lock the ring
+geometry, the segment and joint rules, the ring press and the key claim.
+
 **Cancelling queued sites with a Shift row (requested input policy,
 2026-09-28).** A player sweeps a row over queued sites to take them off, as
 the community line tool allows. The retail basis is the click: a queued
@@ -4003,8 +4058,9 @@ does not compare products [07 R-P0-11 §6]. The community X line generator
 feeds every candidate through that ordinary click with queue semantics forced
 on ([TA Zero engine, X placement](../research/extensions/ta-zero-engine.md#x-placement-established-shipped-contract)),
 so its line toggles queued sites off. That the line therefore removes them is
-an inference from those two established contracts. Nanolathe does not
-reproduce the X gesture; this rule gives the drag row the click's result.
+an inference from those two established contracts. This rule gives the drag
+row the click's result; the X line build below reproduces the X gesture
+itself and sends its sites the same way.
 
 While Shift is held, each row site that placement accepts is matched, in row
 order, the way that click would be matched: against the drag builder's
@@ -4385,6 +4441,34 @@ counts, persistence and preset refusal.
 `TestCommunityPresetFactoryHundredBatchForMobileProduct` clicks a mobile product
 in a structure factory's menu: Ctrl+Shift gives 5 under default preferences,
 and +100 and −100 once the Community preset is applied.
+
+**Group build pages (requested input policy, 2026-12-05).**
+`presentation.groupBuildPage`, default on and normalized as a low-bit
+boolean, keeps a build page up for a multiple selection. Retail opens the
+side's generic page for any selection of more than one unit and names no page
+owner [07 R-HUD-03 §6]. With the preference on, `hud.GroupBuildPage` admits a
+selection whose units are all the local player's and share one definition
+that authors a page and is a structure (`bmcode` 0) or not a builder:
+factories, nuke and anti-nuke silos, and the mobile stockpile launchers.
+Mobile constructors stay on the generic page, since a site placement names
+one builder. The page is composed exactly as the first selected unit's own
+page, so its page number, products and greying are that unit's; a group page
+is a command page with a `Builder` and a selection count above one, a pair
+nothing else composes. Each counted click, a stockpile toy's included, sends
+the ordinary signed `FactoryBuild` or `Stockpile` command to every selected
+unit (`commandPageUnits`), so each one adds the count to its own queue or
+subtracts it, and a busy factory keeps what it was building
+[07 R-P0-11 §1]. Product captions and the toy's "held +pending" sum the
+group's queues and held rounds. Online, a click of more than 16 commands
+leaves 16 per host step in click order (`groupOutbox`), because the relay
+ends a room that holds more than 64 pending commands
+([DESIGN_MULTIPLAYER §16.5.1](DESIGN_MULTIPLAYER.md#1651-transport-and-admission-contract)).
+The commands are ordinary seat commands, so no rule, RNG stream or wire
+schema changes and the policy applies in every gameplay mode; turning the
+preference off restores retail's page. The Nanolathe screen's Controls page
+exposes it on its Mouse tab, below *Factory ×100* (*Group build*). `TestComposeGroupBuildPage` locks
+admission and the summed rounds, `TestGroupBuildPageSendsEveryFactory` the
+fan-out and the preference, and `TestGroupOutboxDrainsInOrder` the pacing.
 
 With `doubleClickSelection` enabled, a platform-classified left or right double-click
 strictly inside the battle viewport and over an own unit replaces the selection
@@ -5092,7 +5176,14 @@ At the end the host prints one line to standard error: how the match ended,
 its duration and ticks, the average and worst ticks per second, the relay
 round trip and order latency (median and 95th percentile over the match),
 the connection's traffic in and out (bytes and messages) and the stalls.
-All of these are host timings; nothing reaches the simulation.
+Every ten seconds of the match it also prints a timing line, so a log
+shows which machine slowed a match and when: the room's speed, ticks per
+second and stalls over those ten seconds; this machine's pump time per tick
+beside the tick budget at that speed, and its longest pump; the presented
+frame rate; the live unit count; the Go heap and GC pauses; and, from the
+relay's report, how far each seat fell behind and how long the relay held
+the match for it. All of these are host timings; nothing reaches the
+simulation.
 
 ### Replays
 

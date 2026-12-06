@@ -158,6 +158,7 @@ func (b *battleSession) handleInput(in *input.State, cl *client.Client) {
 		return
 	}
 	b.updateResourceQueueFeedback(cl)
+	b.beginLineBuild(in, cl, mouse)
 	if b.serviceCommandDrag(in, cl, mouse, pointerModifiers) {
 		// The modern gesture already applies Escape's cancellation; applying
 		// it twice would deselect after clearing the latch.

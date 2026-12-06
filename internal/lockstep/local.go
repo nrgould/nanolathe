@@ -162,6 +162,15 @@ func (d *LocalDriver) Pump() (bool, error) {
 	return advanced, nil
 }
 
+// SetSpeed plays later grants at the room's speed, 1..20 with 10 normal: the
+// rate the relay now seals them at (DESIGN_MULTIPLAYER §4.4). It is host
+// pacing only and changes no tick. A driver without playout ignores it.
+func (d *LocalDriver) SetSpeed(speed uint8) {
+	if d != nil && d.playout != nil {
+		d.playout.speed = speed
+	}
+}
+
 // pacedStop reports a transport outcome that overtakes buffered grants, or the
 // shared terminal state after which no buffered grant may run.
 func (d *LocalDriver) pacedStop() (bool, error) {

@@ -432,7 +432,7 @@ func TestOnlineServerPopupRemembersTheServer(t *testing.T) {
 
 func TestOnlineServerAddress(t *testing.T) {
 	for typed, want := range map[string]string{
-		"":                               "wss://relay.nanolathe.gg/relay",
+		"":                               "wss://ta-friends-relay.fly.dev/relay",
 		"  relay.example.test ":          "wss://relay.example.test/relay",
 		"relay.example.test:39032":       "relay.example.test:39032",
 		"wss://relay.example.test/relay": "wss://relay.example.test/relay",

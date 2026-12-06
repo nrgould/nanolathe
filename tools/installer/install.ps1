@@ -1,5 +1,5 @@
 # Windows PowerShell 5.1. Invoke from the website in a child script scope:
-# & ([scriptblock]::Create((irm https://nanolathe.gg/install.ps1)))
+# & ([scriptblock]::Create((irm https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/install.ps1)))
 [CmdletBinding()]
 param([string]$Root, [switch]$NoRun, [switch]$Help)
 
@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 # The script installs the Nanolathe launcher from the newest published
 # release and lets it install the game (tools/installer/README.md
 # "Windows launcher"). Nothing is compiled.
-$NanolatheReleasesApi = 'https://api.github.com/repos/nanolathe-gg/nanolathe'
+$NanolatheReleasesApi = 'https://api.github.com/repos/nrgould/nanolathe'
 $NanolatheSetupAsset = 'Nanolathe-Setup.exe'
 $NanolatheLauncherName = 'nanolathe-launcher.exe'
 
@@ -152,7 +152,7 @@ function Invoke-NanolatheInstaller {
     if ($Help) {
         Write-Host @'
 Nanolathe installer for x64 and ARM64 Windows (PowerShell 5.1 or later).
-Usage: & ([scriptblock]::Create((irm https://nanolathe.gg/install.ps1))) [-Root PATH] [-NoRun]
+Usage: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/install.ps1))) [-Root PATH] [-NoRun]
 Installs the Nanolathe launcher from the newest published release, then the game.
 The launcher keeps both up to date. -NoRun installs without opening it.
 -Root remembers a Total Annihilation folder; the launcher checks it before playing.

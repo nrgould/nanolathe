@@ -473,7 +473,13 @@ a general detection contract or authorize a catalogue change.
   on the Nanolathe screen (DESIGN_INTERFACE_HUD_INPUT §3.17), which apply a
   column to the running content's settings. The settings key
   `controlsOffered`, written by the one-time offer this replaced, is kept
-  and written back unchanged.
+  and written back unchanged. The friends' fork adds one entry to it,
+  `fork:friends-controls`: on the first start that lacks it, the window
+  turns on two Community rows — Digit keys: Groups and Factory Ctrl+Shift
+  100 — records the entry and saves, so a player who later switches either
+  back keeps that choice (`applyFriendsControls` in
+  `cmd/nanolathe/settings.go`, called once the window has read the
+  settings file). Retail's defaults are unchanged.
 - **A missing mod at start.** If the saved mod's directory has gone, its base
   requirements (§4.2) are unmet, or it fails to open, build or bind, the game
   starts with no mod and the main menu shows one message naming the mod and

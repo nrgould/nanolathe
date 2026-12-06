@@ -75,7 +75,7 @@ jobs:
           if urlsplit(url).scheme != 'https':
               raise SystemExit('Manifest must use HTTPS')
           script = Path('tools/installer/install.sh').read_text()
-          Path(os.environ['RUNNER_TEMP'], 'install-test.sh').write_text(script.replace('https://nanolathe.gg/install/release.txt', url))
+          Path(os.environ['RUNNER_TEMP'], 'install-test.sh').write_text(script.replace('https://raw.githubusercontent.com/nrgould/nanolathe/main/tools/installer/release.txt', url))
           PY
           bash "$RUNNER_TEMP/install-test.sh" --no-run
           "$NANOLATHE_INSTALL_DIR/current/nanolathe" --help

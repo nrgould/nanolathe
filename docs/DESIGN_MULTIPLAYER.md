@@ -72,7 +72,7 @@ restrictions (§8.4); and eventual competitive play with verified results
 **Not built yet.** Computer players added by a joiner; the watcher-entry
 visibility rebuild (Q24); watchers and spectators; replay rewind and
 sharing; reconnect, departures and removal votes; room lists; the
-embedded LAN relay; pause and speed changes; relay-drawn seeds; ranked
+embedded LAN relay; pause; relay-drawn seeds; ranked
 play.
 
 **Out of scope.**
@@ -105,8 +105,8 @@ play.
 - **One stream.** A client sends its player's commands to the relay. The
   relay stamps each with the sending seat and the tick it runs on, and
   grants ticks: no client simulates past the last granted tick, so the relay
-  is the battle's clock (§4). Online battles run at normal speed with no
-  pause (§4.4).
+  is the battle's clock (§4). Online battles run unpaused; any playing
+  seat may change the room's speed (§4.4).
 - **Commands only.** Units, scripts, projectiles and effects are computed on
   each client. Traffic follows commands and their actor lists, not world
   objects.
@@ -194,7 +194,7 @@ marked:
 | Allied sight | Current sight is never merged `[03 §3.2]`. *Share mapping* copies explored tiles every 450 ticks `[05 R-SHARE-01 §6]`; *share radar* marks the sharer's own units friendly `[03 R-VIS-01 §7]`. | Retail eligibility, with Q24's history scope and Q25's request-tick timing (§6.7). |
 | Automatic sharing | Every 60 ticks, for the local player, surplus flows to a poorer allied remote human `[05 R-SHARE-01 §3]`. | Every human seat, slots ascending (§6.3). |
 | Giving | The share screen gives resources and units `[05 R-SHARE-01 §5]`; a transferred unit is a fresh record, with different copy rules for a remote new owner `[05 R-WORK-01 §15]`. | Seat commands (§6.3). |
-| Pause and speed | Watchers may pause; only players change speed; receivers trust any admitted peer. Entry is unpaused at speed 10 `[08 "Lockstep advancement"]` `[07 R-CAM-01 §2]` `[01 §4.3]` `[08 R-ENTRY-01 §2]` `[08 R-ENTRY-01 §3]`. | Normal speed and no pause (Q5); any later support is relay pacing (§4.4). |
+| Pause and speed | Watchers may pause; only players change speed; receivers trust any admitted peer. Entry is unpaused at speed 10 `[08 "Lockstep advancement"]` `[07 R-CAM-01 §2]` `[01 §4.3]` `[08 R-ENTRY-01 §2]` `[08 R-ENTRY-01 §3]`. | No pause. Any playing seat changes the room's speed, 1..20, through the relay (Q5, §4.4). |
 | Ending | Each machine judges its own human every 30 ticks; authored triggers are not polled; won and lost paths share one countdown `[08 R-SKIR-01 §3]` `[08 R-TRIG-01 §6]`. The no-live-human site ends the battle on its sixth consecutive true tick `[08 R-SESS-01 §1]`. | Per human seat (§6.3). Shared victory reads Q22's matrix. |
 | Defeated players | With watching allowed a defeated player becomes a watcher and is asked to continue watching `[07 R-FE-01 §9]`; one hosting a live computer always watches `[08 R-SKIR-01 §3]` `[08 R-LEAVE-01 §9]`. | Per seat (§6.6, §11.1). |
 | Watchers | A seat with no commander that sees everything and is left out of scores `[08 R-ENTRY-01 §5]`; needs *watching allowed* `[08 R-SKIR-01 §12]` `[07 R-HUD-04 §1]`. | Observer rows (§11.4). |
@@ -306,20 +306,32 @@ planned.
 
 ### 4.4 Pacing, pause and speed
 
-**Pacing.** The relay grants ticks at normal speed — retail's speed 10,
-thirty ticks a second — and accepts no pause or speed request (Q5). Its
-grants still wait for a seat that falls behind, and a room with no progress
-for too long fails (§16.5.2). Pacing decides *when* ticks run, never *what*
-they compute. A battle therefore runs no faster than its slowest
-participant can simulate.
+**Pacing.** The relay grants ticks at the room's speed on retail's 1..20
+scale, where 10 is normal, thirty ticks a second; a battle starts at 10. It
+accepts no pause (Q5). Its grants still wait for a seat that falls behind,
+and a room with no progress for too long fails (§16.5.2). Pacing decides
+*when* ticks run, never *what* they compute. A battle therefore runs no
+faster than its slowest participant can simulate.
+
+**Speed (hosted protocol version 9).** A playing seat's speed key, or the
+in-battle Options game-speed knob, sends the relay an absolute speed request;
+the knob opens on the room's speed. The relay applies it only when every
+playing seat speaks version 9, at most a few times a second per seat: it
+seals its current grant, sends every seat a speed note naming the seat and
+the new speed, and seals each later grant at `30 × speed / 10` ticks a
+second. Each client paces its playout to the speed of the latest note and
+posts retail's speed announcement on the message line. No grant is ever
+retracted, so a request in flight across a speed change only alters when
+ticks run. This is a Nanolathe online policy: every player may change speed,
+as in retail (§3.3), with the relay as the one clock.
 
 **Pause and speed are pacing, not world state.** No phase of the tick reads
 the pause bit or either speed word; their readers are the host loop, the
-HUD's publication and the single-player paused-input boundary. If pause and
-speed are offered later, the relay owns them: to pause it seals its last
-grant, appends a Pause note and grants nothing more until Resume; a speed
-change alters the grant rate; no grant is ever retracted. Who may pause or
-change speed would be a new policy decision; retail's authority is in §3.3.
+HUD's publication and the single-player paused-input boundary. Speed is
+therefore never a submit, grant, acknowledgement or checksum. If pause is
+offered later, the relay owns it too: it seals its last grant, appends a
+Pause note and grants nothing more until Resume. Who may pause would be a
+new policy decision; retail's authority is in §3.3.
 
 **Host pacing state stays out of the battle.** The clock's anchor, delta,
 fractional carry, pause bit, requested and active speeds, and the load
@@ -328,7 +340,8 @@ describe host timing and are excluded from state checks in every session
 kind. In a lockstep battle the host calls that pause or change speed
 (`Session.SetPaused`, `Session.AdjustSpeed` — reached from the battle menu,
 debug capture and the preferred game speed at entry) never touch the
-session; menus keep receiving grants. Retail's multiplayer clock path
+session; menus keep receiving grants. The Options knob asks the relay
+instead, as above. Retail's multiplayer clock path
 (`AdvanceMP`, [DESIGN_RUNTIME_DETERMINISM §3.4](DESIGN_RUNTIME_DETERMINISM.md))
 stays unused.
 
@@ -1421,7 +1434,7 @@ frozen field's meaning still needs a new schema.
 | 12. Unit restrictions | At most 65535 records `{DefinitionID u16, Unit key, Limit u8}` in ascending nonzero definition-ID order. `DefinitionID` is the record's index in the unrestricted compiled catalog and `Unit` its canonical name key; `Limit` 0 removes the record from the battle catalog and 1..100 caps each player's records of it at the allocator `[05 R-SHARE-01 §8]` `[05 R-SHARE-01 §9]`. Omitted means unrestricted, and nothing is seeded: a `wacky` definition is restricted only by an explicit record. The value is `content.Restrictions` mapped as [DESIGN_MODS_MUTATORS §15.3](DESIGN_MODS_MUTATORS.md#153-names-and-resolution) states — every record carrying a named key present, with one limit — and composition applies it to the catalog clone before the mutators. Each key is verified against its immutable record, preserving duplicate-name identities; duplicate IDs, a partial name group, `norestrict` definitions and removing a side's commander are rejected. The online lobby carries the host's set (§16.6). |
 | 13. Permissions | CheatsAllowed `bool`, WatchingAllowed `bool`. Neither local developer state nor interface preferences add permissions. GameClosed is room admission, outside battle identity. |
 | 14. View | Player, Spectator and Replay view records, each `{MinimumScale u16, MaximumScale u16, FullMap bool}`; 64 ≤ minimum ≤ maximum ≤ 2048 in 1/1024 zoom units. No-zoom-out is minimum 1024 and FullMap false (§8.4). |
-| 15. Online policies | Policy revision `u16` = 1, Scheduling `u8` = 1 (casual earliest-unsealed tick), Pacing `u8` = 1 (normal speed, no pause), Drop `u8` = 1, Audience `u8` = 1 (§11.4). Drop policy 1: retain a seat out of play idle, allow a removal vote once it has been out of play for a cumulative `RejoinGraceMilliseconds`, and on a passed vote apply the mode's final-removal rule (§11.1); its vote window, cooldown and other details are fixed protocol values (Q28), not fields. Then `RejoinGraceMilliseconds` `u32` — never a removal timer — with three uses (§11.1): the cumulative out-of-play time before a removal vote may be called, the time an admitted rejoin has to complete, and the wait before a battle with no active playing human ends without a result. Then SpectatorDelayMilliseconds `u32` and ReplayReleaseDelayMilliseconds `u32`. The room supplies every value; no implicit timeout exists. |
+| 15. Online policies | Policy revision `u16` = 1, Scheduling `u8` = 1 (casual earliest-unsealed tick), Pacing `u8` = 1 (relay-owned speed from normal, no pause; §4.4), Drop `u8` = 1, Audience `u8` = 1 (§11.4). Drop policy 1: retain a seat out of play idle, allow a removal vote once it has been out of play for a cumulative `RejoinGraceMilliseconds`, and on a passed vote apply the mode's final-removal rule (§11.1); its vote window, cooldown and other details are fixed protocol values (Q28), not fields. Then `RejoinGraceMilliseconds` `u32` — never a removal timer — with three uses (§11.1): the cumulative out-of-play time before a removal vote may be called, the time an admitted rejoin has to complete, and the wait before a battle with no active playing human ends without a result. Then SpectatorDelayMilliseconds `u32` and ReplayReleaseDelayMilliseconds `u32`. The room supplies every value; no implicit timeout exists. |
 | 16. Room content | At most 128 entries `{Kind u8, Name text(255), Version text(64), Size u64, Digest digest}`, sorted by Kind, then Name compared without regard to case, then Version; a Name appears once per Kind without regard to case. Kind 1, a base archive: its file name in the base install's folder, an empty Version, and the file's byte size and SHA-256. Kind 2, an official add-on: its catalogue id and version, its archives' total byte size and its content digest (DESIGN_MODS_MUTATORS §5.7). Kind 3, a map package: the catalogue id and version, and the archive's byte size and SHA-256. The room's mod stays field 8. Every seat composes the battle from exactly these (§16.8). |
 
 Each player row is positional:
@@ -2413,7 +2426,7 @@ finding.
 | Q2 | Multiplayer is a mode-independent session kind, offered under every gameplay mode, with owner-machine equivalence and the online command-authorization exception of Q8. Mechanical departures still use `session.RuleSet`; single-player is unchanged except the declared M1/M2 changes. |
 | Q3 | "Strict 3.1 online" is defined by owner-machine equivalence (§6), which keeps every single-seat battle bit-identical. |
 | Q4 | A computer seat borrows the perspective of the human that added it, fixed in the configuration. Out of play, that human's computers keep running with its perspective in every mode; final removal follows Q26 and Q29. |
-| Q5 | Nobody pauses or changes speed online: normal speed, thirty ticks a second. Relay grants still wait for lag or disconnect. A later policy needs a decision before §4.4's mechanism is enabled. |
+| Q5 | Nobody pauses online. Every playing seat may change speed, 1..20 from normal 10, through the relay (§4.4, hosted protocol version 9); a room with a seat on an older client stays at normal speed. Relay grants still wait for lag or disconnect. |
 | Q6 | A dropped seat is retained idle until a removal vote passes (Q27). On final removal Strict 3.1 destroys its units and removes its hosted computers in ascending slot order (peer removal for a vote, silent deletion for a resignation, §19 O23); Modern and Community keep the units idle and the computers running. One rule answer selects both halves (§11.1). |
 | Q7 | Delivery follows §16's milestones. |
 | Q8 | Cheat and debug commands need the room's cheat permission, enforced by every receiver in every online mode, including retail's ungated world-changing commands (own-stock `+NoMetal`/`+NoEnergy`, `+Selectable`, `+LOSType`, and `+ShootAll` once it has an online form). Competitive rooms disable it; the developer phrase cannot bypass it. Online `Give` of a positive whole amount within its producer's range is ordinary sharing; any other amount needs the permission, under which the signed retail transfer applies to every whole amount from −2^31 to 2^31; non-finite or non-whole amounts are always rejected. `SetResource` is cheat-gated. Single-player keeps retail behaviour. |
@@ -5776,7 +5789,7 @@ unfinished mechanic is replaced by a guess.
 
 The relay receives seat-attributed commands, assigns stream order and the
 next unsealed tick, and sends the same sealed grants to both clients (§4).
-Each granted tick runs as one pump at normal speed, and a client advances
+Each granted tick runs as one pump at the room's speed (§4.4), and a client advances
 only when it holds the complete sealed prefix. Network code stays in the
 host, relay and lockstep packages (§14). The whole-state fog limitation of
 §13 applies.
@@ -5929,8 +5942,8 @@ granted tick), `Submit(session.HumanCommand) (uint64, error)` and
 separately; only the host calls Pump and Submit and touches the session, and
 it drains command receipts after Pump and reports refusals. A terminal
 transport error freezes the battle and reports it without awarding a
-result. Pause, speed changes, saves and asynchronous wall-clock stepping are
-disabled. The one pending tracked move of the resource double-click keeps
+result. Pause, saves and asynchronous wall-clock stepping are disabled;
+speed changes go to the relay (§4.4). The one pending tracked move of the resource double-click keeps
 its receipt until the grant assigns a stream position; a closed driver never
 executes a buffered grant.
 
@@ -6334,8 +6347,11 @@ is ready the host starts the match. The lobby's rules:
   present humans.
 - **The host's settings stay open until Start.** The host chooses the game
   type (Skirmish or Survival), the map, Survival's pace and its no-air and
-  no-naval options, and the standard skirmish options the configuration
-  carries. Each change replaces the room's base configuration, which every
+  no-naval options, the standard skirmish options the configuration
+  carries, every skirmish row's starting metal and energy (1,000 by
+  default, or 2,000, 5,000 or 10,000; Survival keeps its own), and the unit
+  limit (the rules' default, or 250 to 3,000), which reaches field 6 and,
+  under Modern and Community, the Community unit-limit override. Each change replaces the room's base configuration, which every
   seat adopts. The room starts from the host's current skirmish map.
 - **The host's mod, mutators and unit restrictions are fixed when the room
   is created.** Every seat composes from the room's configuration, never
@@ -6538,8 +6554,8 @@ sides' names in index order.
   allows; a row per player with their name, team, side, colour and
   readiness, the local player's own team, side and colour changed by
   clicking while not ready; the host's settings (game type, Rules, Change
-  map through the ordinary map picker, Content (§16.8), Survival's options
-  and the standard skirmish options); a chat area whose line Enter opens;
+  map through the ordinary map picker, Content (§16.8), Survival's options,
+  the standard skirmish options, Resources and Unit Limit); a chat area whose line Enter opens;
   Ready/Not ready; Start for the host, enabled when everyone present is
   ready, the digests agree and the player count fits the map or Survival's
   limit; Leave. Ready composes, prepares and rehearses off the game

@@ -27,7 +27,7 @@ import (
 
 // defaultOnlineServer is the server online play uses until the player names
 // another (DESIGN_MULTIPLAYER §16.6).
-const defaultOnlineServer = "relay.nanolathe.gg"
+const defaultOnlineServer = "ta-friends-relay.fly.dev"
 
 // onlineClipboardAvailable reports whether the lobby can offer Copy.
 func onlineClipboardAvailable() bool { return ebitenapp.HostClipboardWritable() }

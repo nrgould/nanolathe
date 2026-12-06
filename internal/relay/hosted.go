@@ -66,13 +66,18 @@ const (
 	// recipient seats and text, from the relay its sender's seat and text
 	// (hosted_chat.go).
 	hostedChatMessage = hostedOpeningReadyMessage + 1
+	// hostedSpeedMessage is a version-9 speed change: from a client the speed
+	// it asks for, from the relay the asking seat and the room's new speed
+	// (hosted_speed.go).
+	hostedSpeedMessage = hostedChatMessage + 1
 	// hostedVersion is the protocol this build's clients speak; the relay
 	// also serves seats that speak hostedMinVersion, each in its own
 	// version, in the same rooms (§12.2). Version 8 adds display names and
-	// chat.
-	hostedVersion     = 8
-	hostedMinVersion  = 7
-	hostedChatVersion = 8
+	// chat; version 9 adds game speed.
+	hostedVersion      = 9
+	hostedMinVersion   = 7
+	hostedChatVersion  = 8
+	hostedSpeedVersion = 9
 	// hostedV7CommandSchema is the historical version-7 hello's schema.
 	// Version 8 carries any nonzero schema; the room requires exact equality.
 	hostedV7CommandSchema = uint16(1)

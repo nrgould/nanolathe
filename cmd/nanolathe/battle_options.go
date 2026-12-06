@@ -69,6 +69,14 @@ func (g *gameShell) applyRetailBattleGameSpeed() {
 	if b == nil || b.sess == nil || b.sess.Clock == nil {
 		return
 	}
+	if speed, ok := b.onlineRoomSpeed(); ok {
+		// Online the relay owns the room's speed (DESIGN_MULTIPLAYER §4.4):
+		// the knob asks for it the way the + and - keys do.
+		if delta := g.gameSpeed - speed; delta != 0 {
+			b.requestOnlineSpeed(delta)
+		}
+		return
+	}
 	current := int(b.sess.Clock.Requested)
 	if current < settings.MinGameSpeed {
 		current = settings.MinGameSpeed

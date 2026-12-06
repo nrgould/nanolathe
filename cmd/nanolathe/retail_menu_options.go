@@ -506,6 +506,9 @@ func (g *gameShell) openRetailOptionsScreen(inBattle bool) error {
 	if inBattle {
 		if b := g.battleOptionsSession(); b != nil && b.sess != nil && b.sess.Clock != nil {
 			g.gameSpeed = int(b.sess.Clock.Requested)
+			if speed, ok := b.onlineRoomSpeed(); ok {
+				g.gameSpeed = speed
+			}
 		}
 	}
 	if c := g.retailMusicController(); c != nil {
