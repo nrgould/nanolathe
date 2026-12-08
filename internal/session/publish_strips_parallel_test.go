@@ -62,6 +62,17 @@ func TestParallelStripChannelMatchesSerialBuilder(t *testing.T) {
 			t.Fatalf("worker limit %d: the published strip channel differs from the serial builder's (%d views, want %d)", limit, len(got), len(want))
 		}
 	}
+	// With no unit channel to join, the calling goroutine builds every chunk
+	// itself, over slots whose strips the unit channel's publications filled
+	// with an earlier tick's views, whose remaining lifetimes differ.
+	s.Units = nil
+	want = s.appendStripViews(5, nil)
+	for round := 0; round < 3; round++ {
+		s.publishPausedSnapshot(5)
+		if got := s.Snapshot.Current().Strips; !reflect.DeepEqual(got, want) {
+			t.Fatalf("no unit channel, round %d: the published strip channel differs from the serial builder's (%d views, want %d)", round, len(got), len(want))
+		}
+	}
 }
 
 // TestNanoSingleWalkMatchesAdvanceThenExpire locks the nano family's one-walk

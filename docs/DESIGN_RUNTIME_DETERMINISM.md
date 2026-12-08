@@ -395,8 +395,10 @@ The effect strips' views ride the same workers. Before the unit channel
 starts, the calling goroutine counts every mirrored container's views in strip
 order, sizes the frame's strip slice once and cuts the containers into runs
 of at least 2,048 views, each run with the index its first view takes. The
-executors claim the runs after the unit chunks, and a run writes only its own
-views, with the body the serial builder runs (`writeStripViews`). The strips
+executors claim the runs after the unit chunks; the calling goroutine claims
+none until it joins the unit channel, so its own serial part of the frame
+overlaps the workers' strip runs rather than waiting behind runs it took
+first. A run writes only its own views, with the body the serial builder runs (`writeStripViews`). The strips
 are swept in phase 11 and nothing writes them during publication, so the
 slice is the serial build's, view for view (`publish_strips_parallel_test.go`,
 which also runs under the race detector). A late battle holds tens of
