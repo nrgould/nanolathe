@@ -95,23 +95,34 @@ func notifyTargetObservers(w *units.World, target pool.Handle, event uint32, unl
 	// times a tick at battle scale, and the snapshot was a fresh slice each
 	// time. The body only marks records, so no unit is created or destroyed
 	// while the pool is read, and no nested walk shares a buffer with it.
+	//
+	// The visitor is kept small enough that the compiler inlines it, and the
+	// pool walk with it, so the per-unit cost is the loads alone: the damage
+	// notice runs this once per hit and visits every live unit. A target-to-
+	// observer index would skip the walk, but Node.Target is an exported field
+	// assigned directly across many packages, so no index here could be shown
+	// to see every write; the walk reads the field itself and stays exact.
 	w.EachLive(func(u *units.Unit) {
-		q := QueueOfUnit(u)
+		q, _ := u.Orders.(*Queue)
 		if q == nil {
 			return
 		}
-		for _, segment := range [][]*Node{q.primary, q.secondary} {
-			for _, n := range segment {
-				if n == nil || n.Target != target {
-					continue
-				}
-				n.Satisfied |= event
-				if unlink {
-					n.BindTarget(0)
-				}
+		markObservers(q.primary, target, event, unlink)
+		markObservers(q.secondary, target, event, unlink)
+	})
+}
+
+// markObservers applies one event to the records of one segment that observe
+// target, in segment order; unlink clears each reference after marking it.
+func markObservers(segment []*Node, target pool.Handle, event uint32, unlink bool) {
+	for _, n := range segment {
+		if n != nil && n.Target == target {
+			n.Satisfied |= event
+			if unlink {
+				n.BindTarget(0)
 			}
 		}
-	})
+	}
 }
 
 // FrontPrimaryGateMask returns the static gate-mask word of a unit's front
