@@ -229,6 +229,46 @@ go tool pprof -top -cum OUT/cpu.pprof
 `--benchmark-profiles=false` skips all three profiles and those forced
 collections. Process CPU measurements and `MemStats` deltas still run.
 
+### The build profile
+
+`cmd/nanolathe/default.pgo` is a CPU profile the Go toolchain reads whenever it
+builds the game. `go build` runs with `-pgo=auto` by default and takes the
+profile from the main package's directory, so the installers and
+`tools/native-build` use it with no extra argument. The compiler inlines and
+devirtualizes the call sites the profile marks hot. It changes machine code
+only: a build with no profile, or a stale one, computes the same ticks.
+`cmd/nanolathe-headless` has no profile, so this benchmark keeps measuring the
+plain compiler.
+
+The file merges two profiles recorded on 2026-12-08 from `-trimpath` builds.
+One is this benchmark's profiled window with armies of 2,200, the army cap
+raised for the recording. The other is a recorded three-player online match
+replayed through `--verify-replay`, with a profile started around the replay
+loop. Its string table names module paths only. Replace it with any `cpu.pprof` of the game, or merge
+several:
+
+```
+go tool pprof -proto A.pprof B.pprof > cmd/nanolathe/default.pgo
+```
+
+Then rebuild, check that `--verify-replay` still verifies a recorded battle,
+and compare tick times against a build with `-pgo=off`. Darwin's profiler
+credits most samples to idle threads, which thins the profile without
+changing which simulation calls it ranks hot. A Linux recording is denser.
+
+Measured on 2026-12-08 with Go 1.27.4 on an Apple M3 Max, alternating the two
+builds. The match rows cover 39,000 ticks of the recorded match at about 3,000
+live units, the benchmark rows three 600-tick runs at about 4,700. The final
+fingerprint of the benchmark and every checksum of the match are the same in
+both builds, and in a `GOARCH=amd64 GOAMD64=v1` build run under Rosetta.
+
+| Workload | Build | Mean ms/tick | p99 | p99.9 |
+|---|---|---:|---:|---:|
+| Recorded match | `-pgo=off` | 6.82 | 10.83 | 13.16 |
+| Recorded match | profile | 6.51 | 10.36 | 12.54 |
+| Benchmark, armies of 2,200 | `-pgo=off` | 12.52 | 18.77 | |
+| Benchmark, armies of 2,200 | profile | 12.36 | 18.66 | |
+
 The process CPU clock covers the entire measured loop, including concurrent GC,
 profiler workers, interior census samples and timing bookkeeping. Its
 `ms_per_tick` is the process CPU delta divided by the number of completed ticks.

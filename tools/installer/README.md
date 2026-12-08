@@ -226,6 +226,12 @@ executables therefore carry the same build manifest as an installer build of
 the same commit, which online rooms require; `tools/native_build_test.py`
 fails if the installers' build arguments drift from it.
 
+Every build of the game reads `cmd/nanolathe/default.pgo`, a CPU profile the
+compiler uses to inline hot call sites
+([the build profile](../../docs/SIM_BENCHMARK.md#the-build-profile)). The file
+is part of the stamped source, so installer and prebuilt builds of one commit
+still share a stamp.
+
 After stamping, `internal/version/winresgen` gives each Windows executable a
 version resource (product name Nanolathe and a four-part file version) and
 the shortcut icon, as code signing requires. The resource is not part of the
