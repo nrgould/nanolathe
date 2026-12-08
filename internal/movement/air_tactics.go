@@ -384,18 +384,55 @@ func airLegReach(ax, az, bx, bz, l int64) (x0, x1, z0, z1 int64) {
 	return min(ax, bx) - m, max(ax, bx) + m, min(az, bz) - m, max(az, bz) + m
 }
 
+// airLegCircles lists the circles a leg whose reach is x0..x1, z0..z1 can
+// meet, read from the owner's centre grid: every circle centred in a cell
+// that overlaps the reach grown by the largest radius, then the circles left
+// out of the grid. A circle centred outside that rectangle has its box
+// outside the reach, which is the test the leg's loop skips it by first, so
+// the list holds every circle the loop would not skip. It is in cell order;
+// the legs only sum per-circle terms, and a sum of whole numbers does not
+// depend on its order. ok is false when the index or the reach cannot be
+// read this way, and the caller scans the picture.
+func airLegCircles(idx *airPointIndex, x0, x1, z0, z1 int64) (cand []int32, ok bool) {
+	if idx == nil || !idx.ready || !idx.cenOK ||
+		!airCentreIn(x0) || !airCentreIn(x1) || !airCentreIn(z0) || !airCentreIn(z1) {
+		return nil, false
+	}
+	// With the heading along +x from the origin, sweep's two linear tests
+	// cannot reject a cell inside these bounds, so the rectangle alone
+	// chooses the cells.
+	const open = int64(1) << 62
+	g := idx.cenR
+	return idx.sweep(0, 0, 1, 0, -open, open, open, x0-g, x1+g, z0-g, z1+g), true
+}
+
 // airSegmentExposure is the summed damage rate times the length of the
 // straight leg a→b inside each anti-air circle, in damage-per-second world
 // units, for an aircraft whose full speed is v (16.16 per tick).
 func airSegmentExposure(ax, az, bx, bz, v int64, threats []airThreat) int64 {
+	return airSegmentExposureIndexed(ax, az, bx, bz, v, threats, nil)
+}
+
+// airSegmentExposureIndexed is airSegmentExposure reading only the circles
+// airLegCircles lists when the owner's index is given.
+func airSegmentExposureIndexed(ax, az, bx, bz, v int64, threats []airThreat, idx *airPointIndex) int64 {
 	dx, dz := bx-ax, bz-az
 	l := isqrt64(dx*dx + dz*dz)
 	if l == 0 {
 		return 0
 	}
 	x0, x1, z0, z1 := airLegReach(ax, az, bx, bz, l)
+	n := len(threats)
+	cand, swept := airLegCircles(idx, x0, x1, z0, z1)
+	if swept {
+		n = len(cand)
+	}
 	var sum int64
-	for i := range threats {
+	for k := 0; k < n; k++ {
+		i := k
+		if swept {
+			i = int(cand[k])
+		}
 		t := &threats[i]
 		if t.r >= 0 && (t.x+t.r <= x0 || t.x-t.r >= x1 || t.z+t.r <= z0 || t.z-t.r >= z1) {
 			continue // out of the leg's reach: the terms below would add nothing
@@ -453,8 +490,32 @@ func airSegmentExposure(ax, az, bx, bz, v int64, threats []airThreat) int64 {
 // covers (x, z), with a soft edge: a point well inside a circle scores more
 // than one at its rim.
 func airPointExposure(x, z int64, threats []airThreat) int64 {
+	return airPointExposureIndexed(x, z, threats, nil)
+}
+
+// airPointExposureIndexed is airPointExposure reading, when the owner's
+// index is given, only the circles filed under the point's cell and those
+// the index leaves out. Only a circle whose centre lies less than its radius
+// away adds a term, and such a circle's box holds the point, so it is filed
+// under the point's cell. The terms are summed in another order, which does
+// not change a sum of whole numbers.
+func airPointExposureIndexed(x, z int64, threats []airThreat, idx *airPointIndex) int64 {
+	if idx == nil || !idx.ready || !airPointSafeCoord(x) || !airPointSafeCoord(z) {
+		return airPointExposureOver(x, z, threats, nil, len(threats))
+	}
+	local := idx.local(x, z)
+	return airPointExposureOver(x, z, threats, local, len(local)) + airPointExposureOver(x, z, threats, idx.global, len(idx.global))
+}
+
+// airPointExposureOver sums airPointExposure's term over the first n circles
+// of the picture, or over the n listed ones when list is not nil.
+func airPointExposureOver(x, z int64, threats []airThreat, list []int, n int) int64 {
 	var sum int64
-	for i := range threats {
+	for k := 0; k < n; k++ {
+		i := k
+		if list != nil {
+			i = list[k]
+		}
 		t := &threats[i]
 		dx, dz := t.x-x, t.z-z
 		d2 := dx*dx + dz*dz
@@ -727,7 +788,7 @@ func (s *System) airCruiseFall(u *units.Unit) int64 {
 // the way whose turning circle is less exposed, by asking for a heading a
 // quarter turn off the nose on that side. The side is kept until the nose has
 // come round, so the choice cannot flip from tick to tick.
-func airTurnAway(p *airPilot, u *units.Unit, desired uint16, threats []airThreat) uint16 {
+func airTurnAway(p *airPilot, u *units.Unit, desired uint16, threats []airThreat, idx *airPointIndex) uint16 {
 	off := int16(desired - u.Move.Heading)
 	if abs64(int64(off)) < 0x2000 {
 		p.turnSide = 0
@@ -741,7 +802,7 @@ func airTurnAway(p *airPilot, u *units.Unit, desired uint16, threats []airThreat
 		r := airTurnRadius(u, airPlanSpeed(u))
 		lx, lz := airAlong(px, pz, u.Move.Heading+airQuarterTurn, r)
 		rx, rz := airAlong(px, pz, u.Move.Heading-airQuarterTurn, r)
-		le, re := airPointExposure(lx, lz, threats), airPointExposure(rx, rz, threats)
+		le, re := airPointExposureIndexed(lx, lz, threats, idx), airPointExposureIndexed(rx, rz, threats, idx)
 		switch {
 		case le < re:
 			p.turnSide = 1
@@ -889,13 +950,28 @@ func airPointRate(x, z int64, threats []airThreat) int64 {
 // circles that contain a or b, and for every other circle it crosses the
 // extra length of going round it instead.
 func airTransit(ax, az, bx, bz int64, threats []airThreat) (extra, expo int64) {
+	return airTransitIndexed(ax, az, bx, bz, threats, nil)
+}
+
+// airTransitIndexed is airTransit reading only the circles airLegCircles
+// lists when the owner's index is given.
+func airTransitIndexed(ax, az, bx, bz int64, threats []airThreat, idx *airPointIndex) (extra, expo int64) {
 	dx, dz := bx-ax, bz-az
 	l := isqrt64(dx*dx + dz*dz)
 	if l == 0 {
 		return 0, 0
 	}
 	x0, x1, z0, z1 := airLegReach(ax, az, bx, bz, l)
-	for i := range threats {
+	n := len(threats)
+	cand, swept := airLegCircles(idx, x0, x1, z0, z1)
+	if swept {
+		n = len(cand)
+	}
+	for k := 0; k < n; k++ {
+		i := k
+		if swept {
+			i = int(cand[k])
+		}
 		t := &threats[i]
 		if t.r >= 0 && (t.x+t.r <= x0 || t.x-t.r >= x1 || t.z+t.r <= z0 || t.z-t.r >= z1) {
 			continue // out of the leg's reach: the terms below would add nothing
@@ -979,13 +1055,13 @@ func (s *System) airPlanRun(u *units.Unit, p *airPilot, tx, tz int64, dx, exit i
 		if d1 < r {
 			turn1, turnX = 0, airAngleAbs(run, h)
 		}
-		extra, expo := airTransit(px, pz, xx, xz, threats)
+		extra, expo := airTransitIndexed(px, pz, xx, xz, threats, index)
 		a1, aX := airArc(r, turn1), airArc(r, turnX)
 		expo += airTurnInCover * (a1*here + aX*there)
 		path := d1 + extra + a1 + aX + d
 		cost := path / vw
 		ex, ez := airAlong(tx, tz, run, exit)
-		expo += airSegmentExposure(xx, xz, ex, ez, airFullSpeed(u), threats)
+		expo += airSegmentExposureIndexed(xx, xz, ex, ez, airFullSpeed(u), threats, index)
 		// Damage taken: inside length / speed ticks at w/30 per tick.
 		dmg := expo / (vw * 30)
 		cost += dmg * airLossTicks / maxHP
@@ -1082,7 +1158,7 @@ func (s *System) airPilotCoverExit(p *airPilot, tx, tz int64, j int, out uint16,
 
 // airDirectCost is the planner's cost of simply running in from here along
 // the current bearing to the target, for comparison with a planned run.
-func airDirectCost(u *units.Unit, tx, tz int64, exit int64, threats []airThreat) int64 {
+func airDirectCost(u *units.Unit, tx, tz int64, exit int64, threats []airThreat, idx *airPointIndex) int64 {
 	px, pz := int64(u.X>>16), int64(u.Z>>16)
 	v := airPlanSpeed(u)
 	vw := max(v>>16, 1)
@@ -1096,7 +1172,7 @@ func airDirectCost(u *units.Unit, tx, tz int64, exit int64, threats []airThreat)
 	a := airArc(r, airAngleAbs(run, u.Move.Heading))
 	cost := (d + a) / vw
 	ex, ez := airAlong(tx, tz, run, exit)
-	dmg := (airSegmentExposure(px, pz, ex, ez, airFullSpeed(u), threats) + airTurnInCover*a*airPointRate(px, pz, threats)) / (vw * 30)
+	dmg := (airSegmentExposureIndexed(px, pz, ex, ez, airFullSpeed(u), threats, idx) + airTurnInCover*a*idx.rate(px, pz, threats)) / (vw * 30)
 	return cost + dmg*airLossTicks/maxHP
 }
 
@@ -1115,7 +1191,8 @@ func (s *System) airReposition(u *units.Unit, n *orders.Node, p *airPilot, aim u
 	if d <= max(r, 96) || lined {
 		return true
 	}
-	s.airSteer(u, n, airTurnAway(p, u, airAvoid(p, px, pz, airBearingWU(px, pz, p.entryX, p.entryZ), d, p.entryX, p.entryZ, threats, s.airIndexFor(u, threats)), threats))
+	idx := s.airIndexFor(u, threats)
+	s.airSteer(u, n, airTurnAway(p, u, airAvoid(p, px, pz, airBearingWU(px, pz, p.entryX, p.entryZ), d, p.entryX, p.entryZ, threats, idx), threats, idx))
 	return false
 }
 
@@ -1235,7 +1312,7 @@ func (s *System) legAirStrikeModern(u *units.Unit, n *orders.Node, tick uint32) 
 			// run: anti-air may make another heading much cheaper.
 			s.airPlanRun(u, p, twx, twz, dx, exit, pic.list, tick)
 			p.picture = pic.version
-			if airAngleAbs(p.run, sol.aim) > 0x1000 && airDirectCost(u, twx, twz, exit, pic.list) > s.airPlannedCost(u, p, twx, twz, dx, exit, pic.list)*11/10 {
+			if airAngleAbs(p.run, sol.aim) > 0x1000 && airDirectCost(u, twx, twz, exit, pic.list, s.airIndexFor(u, pic.list)) > s.airPlannedCost(u, p, twx, twz, dx, exit, pic.list)*11/10 {
 				p.mode = pilotReposition
 			}
 		}
@@ -1271,13 +1348,14 @@ func (s *System) airPlannedCost(u *units.Unit, p *airPilot, tx, tz, dx, exit int
 	}
 	b1 := airBearingWU(px, pz, p.entryX, p.entryZ)
 	d1 := isqrt64((p.entryX-px)*(p.entryX-px) + (p.entryZ-pz)*(p.entryZ-pz))
-	extra, expo := airTransit(px, pz, p.entryX, p.entryZ, threats)
+	index := s.airIndexFor(u, threats)
+	extra, expo := airTransitIndexed(px, pz, p.entryX, p.entryZ, threats, index)
 	a1, aX := airArc(r, airAngleAbs(b1, u.Move.Heading)), airArc(r, airAngleAbs(p.run, b1))
 	expo += airTurnInCover * (a1*s.airRateAt(u, px, pz, threats) + aX*s.airRateAt(u, p.entryX, p.entryZ, threats))
 	run := isqrt64((p.entryX-tx)*(p.entryX-tx) + (p.entryZ-tz)*(p.entryZ-tz))
 	path := d1 + extra + a1 + aX + max(run, dx)
 	ex, ez := airAlong(tx, tz, p.run, exit)
-	expo += airSegmentExposure(p.entryX, p.entryZ, ex, ez, airFullSpeed(u), threats)
+	expo += airSegmentExposureIndexed(p.entryX, p.entryZ, ex, ez, airFullSpeed(u), threats, index)
 	return path/vw + expo/(vw*30)*airLossTicks/maxHP
 }
 
@@ -1343,7 +1421,7 @@ func (s *System) legAirToGroundModern(u *units.Unit, n *orders.Node, tick uint32
 		} else if dist > dx+r && airReplan(p, pic, tick) {
 			s.airPlanRun(u, p, twx, twz, dx, exit, pic.list, tick)
 			p.picture = pic.version
-			if airAngleAbs(p.run, aim) > 0x1000 && airDirectCost(u, twx, twz, exit, pic.list) > s.airPlannedCost(u, p, twx, twz, dx, exit, pic.list)*11/10 {
+			if airAngleAbs(p.run, aim) > 0x1000 && airDirectCost(u, twx, twz, exit, pic.list, s.airIndexFor(u, pic.list)) > s.airPlannedCost(u, p, twx, twz, dx, exit, pic.list)*11/10 {
 				p.mode = pilotReposition
 			}
 		}
@@ -1528,7 +1606,7 @@ func (s *System) legAirToGroundHoverModern(u *units.Unit, n *orders.Node, tick u
 			p.standAim, p.standPicture, p.standUnder = Vec3{X: tx, Y: ty, Z: tz}, pic.version, under
 		}
 		p.standHeld = false
-		if airBelowThreeQuarters(u) && (under || airPointExposure(p.standX, p.standZ, pic.list) > 0) {
+		if airBelowThreeQuarters(u) && (under || airPointExposureIndexed(p.standX, p.standZ, pic.list, s.airIndexFor(u, pic.list)) > 0) {
 			if s.airFindBaseAndLand(u, n, s.simRNG(u), tick) || s.airSeekFieldRepair(u, n, tick) {
 				return 0
 			}
@@ -1625,8 +1703,9 @@ func (s *System) airChooseStandoff(u *units.Unit, p *airPilot, tx, tz, rng int64
 		x, z  int64
 		clear bool
 	}
+	index := s.airIndexFor(u, threats)
 	pointCost := func(x, z, move int64) int64 {
-		cost := airPointExposure(x, z, threats)*64 + move
+		cost := airPointExposureIndexed(x, z, threats, index)*64 + move
 		if move < minMove {
 			cost += 4000
 		}
@@ -1730,6 +1809,7 @@ func (s *System) airSeekFieldRepair(u *units.Unit, n *orders.Node, tick uint32) 
 	}
 	b := airBinding(u)
 	pic := s.airThreatsFor(u, tick)
+	index := s.airIndexFor(u, pic.list)
 	var best *units.Unit
 	var bestCost int64
 	s.airScratch = s.world.AppendLiveSliced(s.airScratch[:0])
@@ -1741,7 +1821,7 @@ func (s *System) airSeekFieldRepair(u *units.Unit, n *orders.Node, tick uint32) 
 		if d > 0xF00 {
 			continue
 		}
-		cost := d + airPointExposure(int64(c.X>>16), int64(c.Z>>16), pic.list)*64
+		cost := d + airPointExposureIndexed(int64(c.X>>16), int64(c.Z>>16), pic.list, index)*64
 		if best == nil || cost < bestCost {
 			// Admit only a repair the landing leg can start. An immediate
 			// failure would expose the suspended patrol, which retries in
