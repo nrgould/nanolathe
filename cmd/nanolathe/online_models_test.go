@@ -99,3 +99,53 @@ func TestRoomModelAddonsKeepTheirLayerAndLayout(t *testing.T) {
 		}
 	}
 }
+
+// The friends' 2026-12-07 room: a seat whose own install refused the room's
+// add-on (it clashed with that seat's archives) composes the battle's models
+// from the room overlay, which holds the add-on's model, not from its own
+// mount, which lacks it (§16.8).
+func TestRoomModelMountHoldsAnAddonTheSeatRefused(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	base := roomTestBase(t)
+	dir := t.TempDir()
+	writeRoomArchive(t, dir, "pack.ufo", vfs.ArchiveFile{Path: "objects3d/quad.3do", Data: []byte("add-on model")})
+	path := filepath.Join(dir, "pack.ufo")
+	size, digest, err := archiveDigest(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon := addonlibrary.Addon{ID: "friends", Name: "Friends", Version: "2", Paths: []string{path},
+		Archives: []addonlibrary.Archive{{Name: "pack.ufo", Size: int64(size), SHA256: digest}}}
+	cs := roomTestInstall(t, base)
+	known := []knownAddon{{id: addon.ID, version: addon.Version, name: addon.Name, archives: addon.Archives, installed: &addon}}
+	local, err := baseArchives(cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []session.MatchContentEntry{addonRoomEntry(addon.ID, addon.Version, addon.Archives)}
+	for _, a := range local {
+		entries = append(entries, a.entry)
+	}
+	plan := resolveRoomContent(cs, local, nil, known, entries)
+	if len(plan.missing) != 0 || len(plan.addons) != 1 {
+		t.Fatalf("add-on resolution = %+v", plan)
+	}
+	mounted, _, err := roomContentFS(cs, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mounted.Close()
+	if _, err := cs.unmappedMount.Stat("objects3d/quad.3do"); err == nil {
+		t.Fatal("the seat's own mount holds the add-on it refused")
+	}
+	models := roomModelMount(mounted)
+	if models == nil {
+		t.Fatal("no model mount for a room battle")
+	}
+	if data, err := models.ReadFileLimit("objects3d/quad.3do", 1024); err != nil || string(data) != "add-on model" {
+		t.Fatalf("room model = %q, %v", data, err)
+	}
+	if roomModelMount(nil) != nil {
+		t.Fatal("a battle on the seat's own content has a room model mount")
+	}
+}

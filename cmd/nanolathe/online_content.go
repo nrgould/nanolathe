@@ -592,6 +592,17 @@ func roomContentFS(cs *contentSet, plan roomContentPlan) (*vfs.FS, vfs.FSOps, er
 	return mounted, cs.layout.Apply(mounted), nil
 }
 
+// roomModelMount is the room overlay a battle frozen from room content
+// draws its models, model textures and their animations from, as its
+// simulation reads its definitions from it (§16.8): a seat whose own install
+// refused an add-on the room names (one that clashes with its own archives)
+// still draws that add-on's units and projectiles. Nil, with no room overlay,
+// keeps the seat's own mount.
+func roomModelMount(room io.Closer) *vfs.FS {
+	mounted, _ := room.(*vfs.FS)
+	return mounted
+}
+
 // roomProducts groups field-16 file names into the products the lobby names
 // (§16.8): The Core Contingency and Battle Tactics by their archives, every
 // other archive and package by its own name.

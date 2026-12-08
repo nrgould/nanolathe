@@ -885,7 +885,10 @@ func (g *gameShell) enterOnlineBattle(p *onlinePrepared, conn lockstep.Client, c
 	// The loading transition's second half: the battle takes the chosen
 	// display size before its HUD opens [07 "The loading screen"].
 	g.applyDisplayMode(clPtr)
-	battle, err := composeBattleEntryDetached(sess, sess.Catalog, g.cs, g, nil)
+	// The battle draws from the room's content, which it holds until
+	// teardown: a stream that stops leaves the battle on screen, still
+	// drawing from it (§16.8).
+	battle, err := composeBattleEntryFrom(sess, sess.Catalog, g.cs, roomModelMount(p.roomFS), g, nil)
 	if err != nil {
 		_ = driver.Close()
 		g.applyDisplaySize(clPtr, retailScreenW, retailScreenH)
@@ -894,8 +897,8 @@ func (g *gameShell) enterOnlineBattle(p *onlinePrepared, conn lockstep.Client, c
 	g.importedRetailBattle, g.lastBattleSurvival = false, false
 	g.pendingDetail = p.detail
 	g.commitBattleCandidate(battle)
-	battle.multiplayer = &battleMultiplayer{driver: driver, completed: driver.Completed, net: stats, openingReady: openingReady, roomContent: p.roomFS, views: views}
-	p.roomFS = nil
+	battle.multiplayer = &battleMultiplayer{driver: driver, completed: driver.Completed, net: stats, openingReady: openingReady, views: views}
+	battle.roomContent, p.roomFS = p.roomFS, nil
 	if views != nil {
 		// A spectator's result is no seat's: the overlay stays down, as in a
 		// replay playback, and the battle menu leaves.

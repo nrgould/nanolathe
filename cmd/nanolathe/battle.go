@@ -50,7 +50,7 @@ type battleSession struct {
 	// from one's offline save: what its saves record so a load mounts the
 	// room's content and keeps its computers' difficulties and team sight
 	// (DESIGN_MULTIPLAYER §10.1). roomContent holds a loaded one's room
-	// content mount until teardown.
+	// content mount, or an online battle's (§16.8), until teardown.
 	onlineOrigin *save.SidecarOnlineReplay
 	roomContent  io.Closer
 	// preview owns a silent, isolated Settings scene (interface design §3.17).
@@ -677,7 +677,15 @@ func composeBattleEntryWithDetail(sess *session.Session, cat *content.Catalog, c
 // entry; settings previews compose through the models variant and do not
 // repeat them per scene.
 func composeBattleEntryDetached(sess *session.Session, cat *content.Catalog, cs *contentSet, shell *gameShell, savedCamera *save.Camera) (*battleSession, error) {
-	b, err := composeBattleEntryDetachedWithModels(sess, cat, cs, shell, savedCamera, nil)
+	return composeBattleEntryFrom(sess, cat, cs, nil, shell, savedCamera)
+}
+
+// composeBattleEntryFrom is composeBattleEntryDetached reading the battle's
+// models, model textures and their animations from modelMount instead of
+// cs's own mount; nil keeps cs's. An online battle passes the room content's
+// overlay its simulation was frozen from (roomModelMount, §16.8).
+func composeBattleEntryFrom(sess *session.Session, cat *content.Catalog, cs *contentSet, modelMount *vfs.FS, shell *gameShell, savedCamera *save.Camera) (*battleSession, error) {
+	b, err := composeBattleEntryDetachedWithModels(sess, cat, cs, modelMount, shell, savedCamera, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -700,7 +708,7 @@ func writeBattleEntryDiagnostics(w io.Writer, sess *session.Session) {
 // composeBattleEntryDetachedWithModels accepts model resources prepared by the
 // settings preview's bounded fixture. Ordinary battles pass nil and retain the
 // complete catalog registry (docs/DESIGN_INTERFACE_HUD_INPUT.md §3.17).
-func composeBattleEntryDetachedWithModels(sess *session.Session, cat *content.Catalog, cs *contentSet, shell *gameShell, savedCamera *save.Camera, models *client.ModelTextureRegistry) (*battleSession, error) {
+func composeBattleEntryDetachedWithModels(sess *session.Session, cat *content.Catalog, cs *contentSet, modelMount *vfs.FS, shell *gameShell, savedCamera *save.Camera, models *client.ModelTextureRegistry) (*battleSession, error) {
 	if sess == nil {
 		return nil, fmt.Errorf("nanolathe: battle composition failed: no session")
 	}
@@ -761,7 +769,10 @@ func composeBattleEntryDetachedWithModels(sess *session.Session, cat *content.Ca
 	}
 	b.modelTextures = models
 	if b.modelTextures == nil {
-		b.modelTextures, err = client.NewModelTextureRegistry(cs.unmappedMount, cat, sess.World, restoreStart, cs.presentation.TeamLogos)
+		if modelMount == nil {
+			modelMount = cs.unmappedMount
+		}
+		b.modelTextures, err = client.NewModelTextureRegistry(modelMount, cat, sess.World, restoreStart, cs.presentation.TeamLogos)
 		if err != nil {
 			return nil, fmt.Errorf("nanolathe: battle composition failed: model textures: %w", err)
 		}

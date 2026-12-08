@@ -407,7 +407,7 @@ func buildNLPreviewSceneWith(opts Options, cs *contentSet, key nlSceneKey, prese
 		cl.Close()
 		return nil, fmt.Errorf("nanolathe: preview %s: model textures: %w", key.preset, err)
 	}
-	b, err = composeBattleEntryDetachedWithModels(sess, sess.Catalog, cs, nil, nil, models)
+	b, err = composeBattleEntryDetachedWithModels(sess, sess.Catalog, cs, nil, nil, nil, models)
 	if err != nil {
 		cl.Close()
 		return nil, err
