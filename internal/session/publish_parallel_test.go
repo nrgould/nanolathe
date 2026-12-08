@@ -2,12 +2,14 @@ package session
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"reflect"
 	"sort"
 	"testing"
 
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
+	"github.com/nanolathe-gg/nanolathe/internal/movement"
 	"github.com/nanolathe-gg/nanolathe/internal/orders"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
@@ -176,6 +178,104 @@ func appendOrderQueueView(dst []frame.OrderQueueView, src orders.SnapshotQueue, 
 	dst = extendKeep(dst, len(dst)+1)
 	setOrderQueueView(dst, len(dst)-1, src, cat)
 	return dst
+}
+
+// setOrderQueueView is the two-step queue view the unit channel used to
+// publish: the frame view of a queue snapshot. It is the oracle that
+// TestOrderQueueViewMatchesSnapshotComposition holds writeOrderQueueView to.
+func setOrderQueueView(dst []frame.OrderQueueView, i int, src orders.SnapshotQueue, cat *content.Catalog) {
+	primary, secondary := dst[i].Primary, dst[i].Secondary
+	dst[i] = frame.OrderQueueView{
+		Unit: src.Unit, PrimaryTruncated: src.PrimaryTruncated, SecondaryTruncated: src.SecondaryTruncated,
+		Primary:   snapshotOrderViewsInto(primary, src.Primary, cat),
+		Secondary: snapshotOrderViewsInto(secondary, src.Secondary, cat),
+	}
+}
+
+// snapshotWithActiveRoute is the queue snapshot with the active-route
+// provider the publication supplied before it wrote order views directly.
+func snapshotWithActiveRoute(s *Session, u *units.Unit) orders.SnapshotQueue {
+	q := orders.QueueOfUnit(u)
+	activeHead := q.Head()
+	return orders.SnapshotQueueOf(q, u.Handle, func(n *orders.Node) []orders.SnapshotRoutePoint {
+		if n == nil || n != activeHead || s.Movement == nil {
+			return nil
+		}
+		r := s.Movement.Routes[u.Handle]
+		if r == nil || !r.Active || r.Count == 0 {
+			return nil
+		}
+		points := make([]orders.SnapshotRoutePoint, int(r.Count))
+		for i := range points {
+			p := r.Points[i]
+			points[i] = orders.SnapshotRoutePoint{X: numeric.Fixed(p.X) << 16, Z: numeric.Fixed(p.Z) << 16}
+		}
+		return points
+	})
+}
+
+// TestOrderQueueViewMatchesSnapshotComposition locks the unit channel's direct
+// queue writer to the composition it replaced, the queue snapshot followed by
+// its frame conversion, over randomized queues, routes and build products,
+// with both writers reusing their element storage from one case to the next.
+func TestOrderQueueViewMatchesSnapshotComposition(t *testing.T) {
+	product := &content.UnitDef{DefinitionHeader: content.DefinitionHeader{CanonicalKey: "testproduct"}, FootprintX: 3, FootprintZ: 2}
+	cat := &content.Catalog{Units: map[string]*content.UnitDef{product.CanonicalKey: product}}
+	const handle = pool.Handle(5)
+	s := &Session{Catalog: cat, Movement: &movement.System{Routes: make([]*movement.Route, int(handle)+1)}}
+	rng := rand.New(rand.NewPCG(7, 11))
+	keys := []string{"", product.CanonicalKey, "missing"}
+	node := func() *orders.Node {
+		if rng.IntN(8) == 0 {
+			return nil
+		}
+		return &orders.Node{
+			ID: orders.ID(rng.IntN(80)), Phase: uint8(rng.Uint32()), DynamicGate: rng.Uint32(),
+			Deadline: int32(rng.Uint32()), Owner: pool.Handle(rng.IntN(64)), Target: pool.Handle(rng.IntN(64)),
+			GoalX: numeric.Fixed(rng.Uint32()), GoalY: numeric.Fixed(rng.Uint32()), GoalZ: numeric.Fixed(rng.Uint32()),
+			Param1: rng.Uint32(), Param2: rng.Uint32(), Param3: rng.Uint32(),
+			CreationTick: rng.Uint32(), Satisfied: rng.Uint32(), Flags: rng.Uint32(),
+			MoveState: uint8(rng.IntN(4)), PathStatus: rng.Uint32(),
+			BuildDefKey: keys[rng.IntN(len(keys))], BuildFacing: units.StructureFacing(rng.IntN(4)),
+		}
+	}
+	segment := func(max int) []*orders.Node {
+		out := make([]*orders.Node, rng.IntN(max+1))
+		for i := range out {
+			out[i] = node()
+		}
+		return out
+	}
+	var direct, oracle []frame.OrderQueueView
+	direct, oracle = extendKeep(direct, 1), extendKeep(oracle, 1)
+	for c := 0; c < 2000; c++ {
+		primary, secondary := segment(6), segment(4)
+		// The active head may also stand in the rear segment.
+		if len(primary) > 0 && len(secondary) > 0 && rng.IntN(4) == 0 {
+			secondary[rng.IntN(len(secondary))] = primary[0]
+		}
+		u := &units.Unit{Handle: handle}
+		orders.BindQueue(u, orders.NewQueueWith(primary, secondary))
+		s.Movement = &movement.System{Routes: make([]*movement.Route, int(handle)+1)}
+		switch rng.IntN(4) {
+		case 0:
+			s.Movement.Routes[handle] = nil
+		default:
+			r := &movement.Route{Active: rng.IntN(5) != 0, Count: uint8(rng.IntN(21))}
+			for i := range r.Points {
+				r.Points[i] = movement.Point{X: int32(rng.Uint32()), Z: int32(rng.Uint32())}
+			}
+			s.Movement.Routes[handle] = r
+		}
+		if c%97 == 0 {
+			s.Movement = nil
+		}
+		setOrderQueueView(oracle, 0, snapshotWithActiveRoute(s, u), cat)
+		s.writeOrderQueueView(&direct[0], u)
+		if !reflect.DeepEqual(direct[0], oracle[0]) {
+			t.Fatalf("case %d: direct view\n%+v\nwant\n%+v", c, direct[0], oracle[0])
+		}
+	}
 }
 
 // unitChannelLive is a test probe of how many live units the unit channel

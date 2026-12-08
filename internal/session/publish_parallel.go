@@ -6,9 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
-	"github.com/nanolathe-gg/nanolathe/internal/orders"
 	"github.com/nanolathe-gg/nanolathe/internal/units"
 )
 
@@ -96,10 +94,7 @@ type unitChannel struct {
 	stopped    atomic.Bool
 	queueCount int // the published order queues, once planned
 
-	// scratch is one staging record per executor: [0] for the calling
-	// goroutine, [w+1] for worker w.
-	scratch []unitPublishScratch
-	wg      sync.WaitGroup
+	wg sync.WaitGroup
 	// failure carries a worker's panic to the calling goroutine, which
 	// raises it after the join exactly as the inline build would have.
 	failure atomic.Pointer[workerPanic]
@@ -146,9 +141,6 @@ func (s *Session) startUnitChannel(published *frame.Frame, viewer uint8, reveal,
 			workers = min(workers, s.publishWorkerLimit)
 		}
 	}
-	if len(c.scratch) < workers+1 {
-		c.scratch = append(c.scratch, make([]unitPublishScratch, workers+1-len(c.scratch))...)
-	}
 	c.next.Store(0)
 	c.planned.Store(0)
 	c.stopped.Store(false)
@@ -161,7 +153,7 @@ func (s *Session) startUnitChannel(published *frame.Frame, viewer uint8, reveal,
 	if workers > 0 {
 		c.wg.Add(workers)
 		for w := 0; w < workers; w++ {
-			go s.unitChannelWorker(c, &c.scratch[w+1])
+			go s.unitChannelWorker(c)
 		}
 	}
 	planned := false
@@ -194,7 +186,7 @@ func (s *Session) startUnitChannel(published *frame.Frame, viewer uint8, reveal,
 }
 
 // unitChannelWorker claims and builds chunks until none is left.
-func (s *Session) unitChannelWorker(c *unitChannel, scratch *unitPublishScratch) {
+func (s *Session) unitChannelWorker(c *unitChannel) {
 	defer c.wg.Done()
 	defer func() {
 		if r := recover(); r != nil {
@@ -206,14 +198,14 @@ func (s *Session) unitChannelWorker(c *unitChannel, scratch *unitPublishScratch)
 			s.stripChannel.stop()
 		}
 	}()
-	s.buildUnitChunks(c, scratch)
+	s.buildUnitChunks(c)
 	// The strip channel's chunks follow the unit channel's: by now it is
 	// planned, and the calling goroutine claims beside the workers.
 	s.buildStripChunks()
 }
 
 // buildUnitChunks builds every chunk the caller can claim.
-func (s *Session) buildUnitChunks(c *unitChannel, scratch *unitPublishScratch) {
+func (s *Session) buildUnitChunks(c *unitChannel) {
 	for {
 		k := int(c.next.Add(1) - 1)
 		if k >= c.chunks {
@@ -233,8 +225,9 @@ func (s *Session) buildUnitChunks(c *unitChannel, scratch *unitPublishScratch) {
 			// The sensor status word is a pure read of the latched sensor
 			// pass, read once for the view and the contact.
 			status := s.publishedSensorStatus(c, u)
-			if queue, ok := s.fillUnitView(&c.views[i], u, c.ids[i], c.queued[i], c.viewer, c.reveal, status, scratch); ok {
-				setOrderQueueView(c.queues, q, queue, s.Catalog)
+			s.fillUnitView(&c.views[i], u, c.ids[i], c.viewer, c.reveal, status)
+			if c.queued[i] {
+				s.writeOrderQueueView(&c.queues[q], u)
 				q++
 			}
 			s.fillUnitContact(&c.contacts[i], u, c.viewer, c.reveal, status)
@@ -260,7 +253,7 @@ func (s *Session) finishUnitChannel(published *frame.Frame, c *unitChannel) {
 		return
 	}
 	c.pending = false
-	s.buildUnitChunks(c, &c.scratch[0])
+	s.buildUnitChunks(c)
 	s.buildStripChunks()
 	c.wg.Wait()
 	if p := c.failure.Load(); p != nil {
@@ -391,15 +384,4 @@ func extendKeep[T any](s []T, n int) []T {
 		return s[:n]
 	}
 	return append(s[:cap(s)], make([]T, n-cap(s))...)
-}
-
-// setOrderQueueView writes one unit's queue view at its final index, keeping
-// the order storage that element held.
-func setOrderQueueView(dst []frame.OrderQueueView, i int, src orders.SnapshotQueue, cat *content.Catalog) {
-	primary, secondary := dst[i].Primary, dst[i].Secondary
-	dst[i] = frame.OrderQueueView{
-		Unit: src.Unit, PrimaryTruncated: src.PrimaryTruncated, SecondaryTruncated: src.SecondaryTruncated,
-		Primary:   snapshotOrderViewsInto(primary, src.Primary, cat),
-		Secondary: snapshotOrderViewsInto(secondary, src.Secondary, cat),
-	}
 }

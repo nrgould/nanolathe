@@ -10,6 +10,12 @@ import (
 type communityHUDPublication struct {
 	catalog     *content.Catalog
 	reloadNames map[string]bool
+	// records and tagged answer reloadNames for the catalog's own weapon
+	// records without hashing a name: records[id] is the record built at slot
+	// id and tagged[id] is reloadNames of its name. reloadTagged trusts them
+	// only for that very record, and both are rebuilt with reloadNames.
+	records []*content.WeaponDef
+	tagged  []bool
 }
 
 func (s *Session) communityReloadNames() map[string]bool {
@@ -17,15 +23,42 @@ func (s *Session) communityReloadNames() map[string]bool {
 	if state.catalog != s.Catalog {
 		state.catalog = s.Catalog
 		state.reloadNames = make(map[string]bool)
+		state.records, state.tagged = state.records[:0], state.tagged[:0]
 		if s.Catalog != nil {
-			for _, weapon := range s.Catalog.WeaponRecordsByID() {
+			weapons := s.Catalog.WeaponRecordsByID()
+			for _, weapon := range weapons {
 				if weapon != nil && weapon.ReloadBar {
 					state.reloadNames[weapon.Name] = true
 				}
 			}
+			for _, weapon := range weapons {
+				if weapon == nil || weapon.ID < 0 {
+					continue
+				}
+				id := int(weapon.ID)
+				for len(state.records) <= id {
+					state.records = append(state.records, nil)
+					state.tagged = append(state.tagged, false)
+				}
+				state.records[id] = weapon
+				state.tagged[id] = state.reloadNames[weapon.Name]
+			}
 		}
 	}
 	return state.reloadNames
+}
+
+// reloadTagged is names[w.Name], the Community reload-bar tag of a weapon
+// named in the catalog, read from the slot table when w is the catalog's own
+// record at its slot. Weapon names are compiled definition data that nothing
+// writes after the catalog is built, so the tag stored for the record is the
+// tag of its name.
+func (s *Session) reloadTagged(names map[string]bool, w *content.WeaponDef) bool {
+	state := &s.publication.communityHUD
+	if id := int(w.ID); id >= 0 && id < len(state.records) && state.records[id] == w {
+		return state.tagged[id]
+	}
+	return names[w.Name]
 }
 
 // publishCommunityHUD copies the optional label operands at the existing
@@ -52,11 +85,11 @@ func (s *Session) publishCommunityHUD(u *units.Unit) frame.UnitHUDView {
 		view := &out.Weapons[i]
 		view.Reload = uint16(slot.Reload)
 		if definition != nil {
-			view.Tagged = definition.ReloadBar || names[definition.Name]
+			view.Tagged = definition.ReloadBar || s.reloadTagged(names, definition)
 			view.ReloadTime = uint16(definition.ReloadTime)
 		}
 		if live != nil {
-			view.Tagged = view.Tagged || live.ReloadBar || names[live.Name]
+			view.Tagged = view.Tagged || live.ReloadBar || s.reloadTagged(names, live)
 			if view.ReloadTime == 0 {
 				view.ReloadTime = uint16(live.ReloadTime)
 			}
@@ -69,7 +102,7 @@ func (s *Session) publishCommunityHUD(u *units.Unit) frame.UnitHUDView {
 	}
 	if hasStockpile {
 		if q := orders.QueueOfUnit(u); q != nil {
-			rear := q.Secondary()
+			_, rear := orders.SnapshotSegments(q)
 			if len(rear) > 0 && rear[0] != nil && int32(rear[0].Param2) > 0 {
 				out.StockpileQueued = rear[0].Param2
 			}
