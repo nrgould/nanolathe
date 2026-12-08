@@ -62,13 +62,26 @@ type probeResult struct {
 // at anchor: the first failing cell in the validator's own row-major order,
 // static test before occupant test [04 R-COLL-01 §2].
 func (s *System) footprintHeld(self int, profile Profile, anchor Cell, fx, fz int16) (occ int, static, held bool) {
+	return s.footprintHeldPast(self, profile, anchor, fx, fz, Cell{}, false)
+}
+
+// footprintHeldPast is footprintHeld for a caller that has just found the
+// same footprint free at stood, with nothing written since: a cell the two
+// footprints share passed both tests there and is not read again. The first
+// failing cell in row-major order is then among the cells read, so the
+// answer is footprintHeld's.
+func (s *System) footprintHeldPast(self int, profile Profile, anchor Cell, fx, fz int16, stood Cell, haveStood bool) (occ int, static, held bool) {
 	s.labStats.Anchors++
 	if !commitRectInBounds(s.Terrain, anchor, fx, fz) {
 		return -1, true, true
 	}
-	for dz := int32(0); dz < int32(max(fz, 1)); dz++ {
-		for dx := int32(0); dx < int32(max(fx, 1)); dx++ {
+	w, h := int32(max(fx, 1)), int32(max(fz, 1))
+	for dz := int32(0); dz < h; dz++ {
+		for dx := int32(0); dx < w; dx++ {
 			c := Cell{X: anchor.X + dx, Z: anchor.Z + dz}
+			if haveStood && c.X >= stood.X && c.X < stood.X+w && c.Z >= stood.Z && c.Z < stood.Z+h {
+				continue
+			}
 			if s.Terrain != nil && !profile.IsPassableCommitCell(s.Terrain, c.X, c.Z) {
 				return -1, true, true
 			}
@@ -93,6 +106,8 @@ func (s *System) probe(coll *CollisionState, profile Profile, heading uint16, ce
 	cos := int64(numeric.Cos(numeric.Angle(heading)))
 	bx, bz := coll.HalfBias()
 	last := coll.CachedAnchor
+	// stood is set once this probe has found the footprint free at last.
+	stood := false
 	res := probeResult{occ: -1}
 	s.labStats.Probes++
 	for k := int64(1); k <= int64(cells)*probeFine; k++ {
@@ -101,12 +116,12 @@ func (s *System) probe(coll *CollisionState, profile Profile, heading uint16, ce
 		pz := int64(coll.Z) - cos*(steerCellRaw/probeFine)*k
 		a := QuantizedAnchor(int32(px), int32(pz), bx, bz)
 		if a != last {
-			occ, static, held := s.footprintHeld(coll.ID, profile, a, coll.FootPrintX, coll.FootPrintZ)
+			occ, static, held := s.footprintHeldPast(coll.ID, profile, a, coll.FootPrintX, coll.FootPrintZ, last, stood)
 			if held {
 				res.occ, res.static = occ, static
 				return res
 			}
-			last = a
+			last, stood = a, true
 		}
 		res.free = int32(k / probeFine)
 	}
