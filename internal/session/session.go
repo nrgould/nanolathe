@@ -228,6 +228,9 @@ type Session struct {
 	// the channel on the calling goroutine alone. The output is the same.
 	unitChannel        unitChannel
 	publishWorkerLimit int
+	// stripChannel is the strip channel the unit channel's workers also
+	// build (publish_parallel.go).
+	stripChannel stripChannel
 
 	// featurePublicationScratch is reused only while copying feature values.
 	// Entries are cleared before publication returns, so retired records are not retained.

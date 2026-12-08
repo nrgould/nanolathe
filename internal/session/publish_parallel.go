@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -53,6 +54,9 @@ const (
 	// publishParallelMinUnits is the live-unit count below which the channel
 	// is built inline: starting and joining workers costs more than they save.
 	publishParallelMinUnits = 4 * publishChunkUnits
+	// publishChunkStripViews is the least number of strip views one claim of
+	// the strip channel writes, the last claim of a strip excepted.
+	publishChunkStripViews = 2048
 )
 
 // unitChannel is one publication's unit channel and the storage it reuses
@@ -171,9 +175,13 @@ func (s *Session) unitChannelWorker(c *unitChannel, scratch *unitPublishScratch)
 			// Stop the other executors claiming further chunks; the frame
 			// is abandoned with the panic.
 			c.next.Store(int64(c.chunks))
+			s.stripChannel.stop()
 		}
 	}()
 	s.buildUnitChunks(c, scratch)
+	// The strip channel's chunks follow the unit channel's: by now it is
+	// planned, and the calling goroutine claims beside the workers.
+	s.buildStripChunks()
 }
 
 // buildUnitChunks builds every chunk the caller can claim.
@@ -219,6 +227,7 @@ func (s *Session) finishUnitChannel(published *frame.Frame, c *unitChannel) {
 	}
 	c.pending = false
 	s.buildUnitChunks(c, &c.scratch[0])
+	s.buildStripChunks()
 	c.wg.Wait()
 	if p := c.failure.Load(); p != nil {
 		panic(p.value)
@@ -237,7 +246,89 @@ func (s *Session) abandonUnitChannel(c *unitChannel) {
 	}
 	c.pending = false
 	c.next.Store(int64(c.chunks))
+	s.stripChannel.stop()
 	c.wg.Wait()
+}
+
+// The strip channel: one view per live strip sub-record, in the composer's
+// walk order (strips.go appendStripViews), written in chunks by the unit
+// channel's workers and the calling goroutine (DESIGN_RUNTIME_DETERMINISM
+// §2.5 "Parallel publication").
+//
+// The output is the serial builder's, byte for byte. The calling goroutine
+// plans it before any worker starts: it walks the table once, in order, and
+// cuts each strip's containers into runs, recording where each run's first
+// view goes. A run writes only its own views, at their final indices, through
+// the same body the serial builder runs. Nothing writes a strip object between
+// the phase-11 sweep and the commit, so a worker reads only committed state.
+type stripChannel struct {
+	chunks []stripChunk
+	views  []frame.StripView
+	tick   uint32
+	next   atomic.Int64 // the next unclaimed chunk
+}
+
+// stripChunk is one claim: containers [lo, hi) of one strip, whose first view
+// is views[base].
+type stripChunk struct {
+	strip  int32
+	lo, hi int32
+	base   int32
+}
+
+// stop ends further claims; chunks already claimed finish.
+func (c *stripChannel) stop() { c.next.Store(int64(len(c.chunks))) }
+
+// planStripChannel decides every chunk of the strip channel on the calling
+// goroutine. out is the frame slot's retained strip storage. It must run
+// before the unit channel starts, whose workers claim these chunks, and
+// finishStripChannel must follow before anything reads the frame's strips.
+func (s *Session) planStripChannel(tick uint32, out []frame.StripView) {
+	c := &s.stripChannel
+	c.chunks, c.tick = c.chunks[:0], tick
+	total := 0
+	if s.strips != nil {
+		for strip := 0; strip < stripCount; strip++ {
+			objs := s.strips.strips[strip]
+			lo, base := 0, total
+			for i := range objs {
+				if !objs[i].mirrored() {
+					continue
+				}
+				total += len(objs[i].particles)
+				if total-base >= publishChunkStripViews {
+					c.chunks = append(c.chunks, stripChunk{strip: int32(strip), lo: int32(lo), hi: int32(i + 1), base: int32(base)})
+					lo, base = i+1, total
+				}
+			}
+			if total > base {
+				c.chunks = append(c.chunks, stripChunk{strip: int32(strip), lo: int32(lo), hi: int32(len(objs)), base: int32(base)})
+			}
+		}
+	}
+	c.views = slices.Grow(out[:0], total)[:total]
+	c.next.Store(0)
+}
+
+// buildStripChunks builds every strip chunk the caller can claim.
+func (s *Session) buildStripChunks() {
+	c := &s.stripChannel
+	for {
+		k := int(c.next.Add(1) - 1)
+		if k >= len(c.chunks) {
+			return
+		}
+		ch := c.chunks[k]
+		writeStripViews(s.strips.strips[ch.strip][ch.lo:ch.hi], int(ch.strip), c.tick, c.views[ch.base:])
+	}
+}
+
+// finishStripChannel builds the chunks no worker has claimed and installs the
+// channel on the frame. Workers may still be writing chunks they claimed; the
+// unit channel's join, which precedes the commit, waits for them.
+func (s *Session) finishStripChannel(published *frame.Frame) {
+	s.buildStripChunks()
+	published.Strips = s.stripChannel.views
 }
 
 // resizeKeep returns s with length n, reusing its storage when it is large

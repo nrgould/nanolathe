@@ -385,6 +385,17 @@ every exported field (`publish_parallel_test.go`,
 HugeBattle (754 live units) the publication's serial stretch fell from about
 0.70 to 0.23 ms per tick (docs/SIM_BENCHMARK.md "Publication, 2026-10-15").
 
+The effect strips' views ride the same workers. Before the unit channel
+starts, the calling goroutine counts every mirrored container's views in strip
+order, sizes the frame's strip slice once and cuts the containers into runs
+of at least 2,048 views, each run with the index its first view takes. The
+executors claim the runs after the unit chunks, and a run writes only its own
+views, with the body the serial builder runs (`writeStripViews`). The strips
+are swept in phase 11 and nothing writes them during publication, so the
+slice is the serial build's, view for view (`publish_strips_parallel_test.go`,
+which also runs under the race detector). A late battle holds tens of
+thousands of particles, most of them nanolathe spray.
+
 Every unit's queue and piece lanes are published, not only the viewer's or
 those near the camera: the F11 developer overlay's footer caption reads any
 hovered unit's queue, the developer probe lists any unit's, and the Enhanced

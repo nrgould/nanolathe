@@ -245,6 +245,10 @@ func (s *Session) publishFrame(tick uint32, paused bool) {
 	if s.Vis != nil {
 		s.Vis.RebuildFog(0, 0)
 	}
+	// Every live strip sub-record, in the composer's walk order [03 §1], is
+	// planned here, before the unit channel's workers start: they build its
+	// chunks after their own (publish_parallel.go).
+	s.planStripChannel(tick, published.Strips)
 	// The unit channel — views, order queues and unit radar contacts — is
 	// started here and joined before the radar channel below; the frame's
 	// other channels are built while it runs (publish_parallel.go).
@@ -281,10 +285,11 @@ func (s *Session) publishFrame(tick uint32, paused bool) {
 	published.Debris = s.publishDebris(published.Debris[:0])
 	s.filterOnlineVisuals(published)
 	published.Fragments = s.publishFragments(published.Fragments[:0])
-	// Every live strip sub-record, in the composer's walk order [03 §1]. This
-	// is the one writer of the committed strip channel, and it runs once per
-	// tick inside the publication boundary [I6].
-	published.Strips = s.appendStripViews(tick, published.Strips[:0])
+	// The strip channel planned above: the calling goroutine builds the
+	// chunks no worker has claimed. This is the one writer of the committed
+	// strip channel, and it runs once per tick inside the publication
+	// boundary [I6].
+	s.finishStripChannel(published)
 	// Visibility masks are copied for the viewing player; their
 	// mode-dependent/raw representation remains owned by visibility [03 §3.1–§3.2].
 	// Radar is a separate presentation surface, not a mask

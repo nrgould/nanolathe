@@ -550,9 +550,53 @@ func (o *stripObject) removalVerdict(tick uint32) bool {
 // in-place compaction, then run the spawn gate. Object-internal CRT draws
 // happen in the animation and spawn steps [R-STRIP-01 §3].
 func (o *stripObject) update(tick uint32, crt *rng.CRT, wind *world.Wind, gravityWord int32, ter *world.Terrain) {
-	o.advanceParticles(tick, crt, wind, gravityWord, ter)
-	o.expireParticles(tick)
+	if o.family == stripFamilyNano {
+		o.advanceNanoParticles(tick)
+	} else {
+		o.advanceParticles(tick, crt, wind, gravityWord, ter)
+		o.expireParticles(tick)
+	}
 	o.spawnGate(tick, crt)
+}
+
+// advanceNanoParticles is the nano family's advance and expiry in one walk of
+// the list. A nanolathe spray is most of a busy battle's sub-records, and the
+// two walks each read every one of them. The result is the two-pass one: a
+// sub-record's advance reads nothing but itself, and one that has expired is
+// dropped whether or not it was advanced first.
+func (o *stripObject) advanceNanoParticles(tick uint32) {
+	ps := o.particles
+	write := 0
+	for read := range ps {
+		p := &ps[read]
+		p.advanceNano()
+		if p.expiry != 0 && tick > p.expiry {
+			continue
+		}
+		if write != read {
+			ps[write] = *p
+		}
+		write++
+	}
+	if write != len(ps) {
+		clear(ps[write:])
+		o.particles = ps[:write]
+	}
+}
+
+// advanceNano is one nano sub-record's tick: position advances by velocity;
+// the colour nibble advances one step up the green ramp, wrapping seven back
+// to one, never reaching 0xa0 [03 §5.5].
+func (p *stripParticle) advanceNano() {
+	p.x = p.x.Add(p.vx)
+	p.y = p.y.Add(p.vy)
+	p.z = p.z.Add(p.vz)
+	n := p.color & 0x0F
+	n++
+	if n > 7 {
+		n = 1
+	}
+	p.color = 0xa0 | n
 }
 
 // advanceParticles advances positions and animation state per family
@@ -560,20 +604,9 @@ func (o *stripObject) update(tick uint32, crt *rng.CRT, wind *world.Wind, gravit
 func (o *stripObject) advanceParticles(tick uint32, crt *rng.CRT, wind *world.Wind, gravityWord int32, ter *world.Terrain) {
 	switch o.family {
 	case stripFamilyNano:
-		// Position advances by velocity; the colour nibble advances one
-		// step up the green ramp every tick, wrapping seven back to one,
-		// never reaching 0xa0 [03 §5.5].
+		// The sweep takes advanceNanoParticles instead, which also expires.
 		for i := range o.particles {
-			p := &o.particles[i]
-			p.x = p.x.Add(p.vx)
-			p.y = p.y.Add(p.vy)
-			p.z = p.z.Add(p.vz)
-			n := p.color & 0x0F
-			n++
-			if n > 7 {
-				n = 1
-			}
-			p.color = 0xa0 | n
+			o.particles[i].advanceNano()
 		}
 	case stripFamilySmoke, stripFamilyVentSteam:
 		// Neither puff family carries a velocity: each tick adds the published
@@ -1499,57 +1532,76 @@ func (s *Session) appendStripViews(tick uint32, out []frame.StripView) []frame.S
 	out = slices.Grow(out, total)
 	for strip := 0; strip < stripCount; strip++ {
 		objs := s.strips.strips[strip]
-		for oi := range objs {
-			o := &objs[oi]
-			family, bank, entry, fill := o.drawIdentity()
-			if entry == "" && fill == 0 {
-				continue
+		base := len(out)
+		out = out[:base+writeStripViews(objs, strip, tick, out[base:cap(out)])]
+	}
+	return out
+}
+
+// writeStripViews writes one view per sub-record of the mirrored containers
+// in objs, in container then vector order, from out[0] on, and returns how
+// many it wrote. out must hold them all. It is the one body both the serial
+// builder above and the publication's strip chunks run
+// (publish_parallel.go), so the two cannot differ.
+func writeStripViews(objs []stripObject, strip int, tick uint32, out []frame.StripView) int {
+	n := 0
+	for oi := range objs {
+		o := &objs[oi]
+		family, bank, entry, fill := o.drawIdentity()
+		if entry == "" && fill == 0 {
+			continue
+		}
+		views := out[n : n+len(o.particles)]
+		n += len(o.particles)
+		for i := range o.particles {
+			p := &o.particles[i]
+			view := &views[i]
+			*view = frame.StripView{
+				NanoOwnerColor:      o.nanoOwnerColor,
+				NanoOwnerColorKnown: o.nanoOwnerColorKnown,
+				NanoInfected:        o.nanoInfected,
+				ColorSequence:       p.colorSequence,
+				ColorSample:         p.colorSample,
+				Strip:               int8(strip),
+				Family:              family,
+				Bank:                bank,
+				Entry:               entry,
+				Frame:               p.frame,
+				X:                   p.x,
+				Y:                   p.y,
+				Z:                   p.z,
 			}
-			base := len(out)
-			out = out[:base+len(o.particles)]
-			for i := range o.particles {
-				p := &o.particles[i]
-				view := &out[base+i]
-				*view = frame.StripView{
-					NanoOwnerColor:      o.nanoOwnerColor,
-					NanoOwnerColorKnown: o.nanoOwnerColorKnown,
-					NanoInfected:        o.nanoInfected,
-					ColorSequence:       p.colorSequence,
-					ColorSample:         p.colorSample,
-					Strip:               int8(strip),
-					Family:              family,
-					Bank:                bank,
-					Entry:               entry,
-					Frame:               p.frame,
-					X:                   p.x,
-					Y:                   p.y,
-					Z:                   p.z,
+			// Ticks left before expireParticles removes this sub-record.
+			// Presentation metadata only; no phase reads it back [I6]. A
+			// zero expiry is the sweep's own "no deadline" (it guards on
+			// `p.expiry != 0`), so it publishes ABSENCE rather than a zero
+			// that would read as expiring this tick.
+			if p.expiry != 0 {
+				view.HasRemaining = true
+				if p.expiry > tick {
+					view.Remaining = p.expiry - tick
 				}
-				// Ticks left before expireParticles removes this sub-record.
-				// Presentation metadata only; no phase reads it back [I6]. A
-				// zero expiry is the sweep's own "no deadline" (it guards on
-				// `p.expiry != 0`), so it publishes ABSENCE rather than a zero
-				// that would read as expiring this tick.
-				if p.expiry != 0 {
-					view.HasRemaining = true
-					if p.expiry > tick {
-						view.Remaining = p.expiry - tick
-					}
-				}
-				if entry == "" {
-					// The sprinkle and nanolathe families carry their own ramp
-					// byte as they age [R-STRIP-01 §1 strips 2/7][R-FX-01
-					// §3][03 §5.5]; the family default stands in only for a
-					// sub-record that carries none.
-					view.Fill = fill
-					if p.color != 0 {
-						view.Fill = p.color
-					}
+			}
+			if entry == "" {
+				// The sprinkle and nanolathe families carry their own ramp
+				// byte as they age [R-STRIP-01 §1 strips 2/7][R-FX-01
+				// §3][03 §5.5]; the family default stands in only for a
+				// sub-record that carries none.
+				view.Fill = fill
+				if p.color != 0 {
+					view.Fill = p.color
 				}
 			}
 		}
 	}
-	return out
+	return n
+}
+
+// mirrored reports whether the container's sub-records are published: a
+// family with neither an entry nor a fill is not (drawIdentity).
+func (o *stripObject) mirrored() bool {
+	_, _, entry, fill := o.drawIdentity()
+	return entry != "" || fill != 0
 }
 
 // drawIdentity is one family's per-sub-record draw form [03 R-STRIP-01 §2]:
