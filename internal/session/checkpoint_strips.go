@@ -46,7 +46,7 @@ func (t *stripTable) writeCheckpoint(e *checkpoint.Encoder) error {
 				e.I32(p.frame)
 				e.I32(p.frameDelay)
 				e.I32(p.lastFrame)
-				e.I32(p.lastFrameDraw)
+				e.I32(int32(p.lastFrameDraw)) // the same 32-bit word as before the field narrowed
 				e.Bool(p.lastFrameDrawn)
 				e.I32(p.phase)
 				e.I64(int64(p.vx))

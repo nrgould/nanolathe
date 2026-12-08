@@ -187,6 +187,10 @@ type stripParticle struct {
 	// Zero means the family does not use one, or — for a smoke puff — that its
 	// container had no frame count yet when the puff spawned.
 	lastFrame int32
+	// colorSequence is the optional team-colour sequence operand, presentation
+	// metadata carried to the strip view.
+	colorSequence uint32
+
 	// lastFrameDraw is the smoke puff's own CRT draw for lastFrame, retained
 	// so the value can be finished later without a second draw.
 	//
@@ -197,19 +201,25 @@ type stripParticle struct {
 	// have computed, from the same draw, when the seam is filled — instead of
 	// discarding it and leaving the puff with no last frame at all.
 	// lastFrameDrawn distinguishes a retained draw of zero from no draw.
-	lastFrameDraw  int32
-	lastFrameDrawn bool
-
-	// color is the palette byte: the nano ramp 0xa1..0xa7 or the sprinkle
-	// pair 0x61/0x67 [R-STRIP-01 §2].
-	color         uint8
-	colorSample   uint8
-	colorSequence uint32
+	//
+	// It is 16 bits because its one source is a CRT draw, 0..0x7fff
+	// [R-STRIP-01 §3]; the checkpoint still writes it as a 32-bit word.
+	lastFrameDraw int16
 
 	// reservedWord is the unexplained word the nano particle carries,
 	// written 0x100 at spawn and read by nothing observed [03 §5.5]
-	// [R-STRIP-01 §2].
-	reservedWord int32
+	// [R-STRIP-01 §2]. Sixteen bits hold its one value.
+	reservedWord uint16
+
+	lastFrameDrawn bool
+	// color is the palette byte: the nano ramp 0xa1..0xa7 or the sprinkle
+	// pair 0x61/0x67 [R-STRIP-01 §2].
+	color       uint8
+	colorSample uint8
+
+	// The fields run from widest to narrowest so the record packs into 80
+	// bytes: the phase-11 sweep and the publication each walk every live
+	// sub-record once a tick, and a nanolathe spray is tens of thousands.
 }
 
 // stripObject is one container record [R-STRIP-01 §2]. Retail's descriptor is
@@ -919,8 +929,9 @@ func (o *stripObject) spawnOnce(tick uint32, crt *rng.CRT) {
 		// is taken unconditionally and retained: with no frame count bound yet
 		// the puff's last frame is finished later from this same draw, never
 		// from a second one.
-		p.lastFrameDraw, p.lastFrameDrawn = crt.Rand(), true
-		p.lastFrame = effects.SmokeLastFrame(o.frameCountBase, p.lastFrameDraw)
+		// A CRT draw is 0..0x7fff, so the narrowing is exact.
+		p.lastFrameDraw, p.lastFrameDrawn = int16(crt.Rand()), true
+		p.lastFrame = effects.SmokeLastFrame(o.frameCountBase, int32(p.lastFrameDraw))
 		// No tick deadline: a puff's only exit is its frame cursor reaching its
 		// own drawn last frame [06 R-WFX-01 §5][03 R-FX-02 §6]. The container's
 		// lifetime — the producer's literal — lives in windowEnd and bounds the
@@ -1765,7 +1776,7 @@ func (s *Session) resolveSmokeFrameCounts() {
 				if p.lastFrame != 0 || !p.lastFrameDrawn {
 					continue
 				}
-				p.lastFrame = effects.SmokeLastFrame(o.frameCountBase, p.lastFrameDraw)
+				p.lastFrame = effects.SmokeLastFrame(o.frameCountBase, int32(p.lastFrameDraw))
 			}
 		}
 	}

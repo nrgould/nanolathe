@@ -1919,3 +1919,18 @@ func TestCompositionKeepsASharedAnimationTable(t *testing.T) {
 		t.Fatal("shared table's effect length differs from the battle's own")
 	}
 }
+
+// TestLastFrameDrawHoldsEveryCRTDraw locks the 16-bit retained draw: every
+// value the CRT stream can return survives the narrowing, so the puff's last
+// frame and the 32-bit checkpoint word are what the 32-bit field gave.
+func TestLastFrameDrawHoldsEveryCRTDraw(t *testing.T) {
+	crt := rng.NewCRT(1)
+	for i := 0; i < 1<<17; i++ {
+		d := crt.Rand()
+		var p stripParticle
+		p.lastFrameDraw = int16(d)
+		if int32(p.lastFrameDraw) != d {
+			t.Fatalf("draw %#x narrowed to %#x", d, p.lastFrameDraw)
+		}
+	}
+}
