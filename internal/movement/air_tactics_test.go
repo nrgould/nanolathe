@@ -401,7 +401,7 @@ func TestAirAvoidClearsCircleAndKeepsSide(t *testing.T) {
 	threats := []airThreat{{x: 1000, z: 500, r: 200, w: 30}}
 	p := &airPilot{}
 	// Heading 0xC000 travels toward +X [04 R-MOV-01 §4].
-	h := airAvoid(p, 0, 500, 0xC000, 2000, 2000, 500, threats)
+	h := airAvoid(p, 0, 500, 0xC000, 2000, 2000, 500, threats, nil)
 	if h == 0xC000 || p.avoidSide == 0 {
 		t.Fatal("a circle dead ahead was not avoided")
 	}
@@ -410,11 +410,11 @@ func TestAirAvoidClearsCircleAndKeepsSide(t *testing.T) {
 		t.Fatal("the avoiding heading still crosses the circle")
 	}
 	side := p.avoidSide
-	airAvoid(p, 0, 520, 0xC100, 2000, 2000, 500, threats)
+	airAvoid(p, 0, 520, 0xC100, 2000, 2000, 500, threats, nil)
 	if p.avoidSide != side {
 		t.Fatal("the avoidance side flipped between ticks")
 	}
-	if got := airAvoid(&airPilot{}, 0, 500, 0xC000, 1000, 1000, 500, threats); got != 0xC000 {
+	if got := airAvoid(&airPilot{}, 0, 500, 0xC000, 1000, 1000, 500, threats, nil); got != 0xC000 {
 		t.Fatal("a circle holding the goal was avoided")
 	}
 }
