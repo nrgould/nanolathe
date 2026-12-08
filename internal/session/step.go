@@ -469,6 +469,9 @@ func (s *Session) stepUnitPhase(tick uint32) {
 	// Each active unit visited exactly once under researched rule; new/dead units follow same-tick visibility [01 §4.4] R-P0-04
 	if s.Units != nil {
 		ordersPump := &orders.Pump{World: s.Units}
+		// The water step's thirty-tick cadence is a property of the tick, so
+		// it is read once here; stepWaterDamage still tests it itself [04 §9.2].
+		waterTick := combat.IsWaterDamageTick(tick)
 		s.Units.VisitActiveSlots(func(v units.SlotVisit) {
 			h := v.Handle
 			u := v.Unit
@@ -519,7 +522,9 @@ func (s *Session) stepUnitPhase(tick uint32) {
 			// cadence, the mission's two words, the height test and the
 			// `canhover` exemption — live in stepWaterDamage.
 			if work {
-				s.stepWaterDamage(u, tick)
+				if waterTick {
+					s.stepWaterDamage(u, tick)
+				}
 				// The second act of the same step: `healtime` self-repair,
 				// which retail runs immediately after the water-damage test
 				// and before the pass's cloak settlement [04 R-SPEC-01 §4].
@@ -646,7 +651,7 @@ func (s *Session) stepUnitPhase(tick uint32) {
 									rejected.MoveState = orders.MoveBlocked
 									rejected.PathStatus = uint32(path.StatusRejected)
 								}
-								s.Movement.DeactivateMove(h)
+								s.Movement.DeactivateMoveIfHeld(h)
 							} else {
 								active.GoalX, active.GoalY, active.GoalZ = target.X, target.Y, target.Z
 							}
@@ -660,10 +665,10 @@ func (s *Session) stepUnitPhase(tick uint32) {
 							active.MoveState = orders.MoveEnRoute
 						}
 					} else {
-						s.Movement.DeactivateMove(h)
+						s.Movement.DeactivateMoveIfHeld(h)
 					}
 				} else {
-					s.Movement.DeactivateMove(h)
+					s.Movement.DeactivateMoveIfHeld(h)
 				}
 			}
 			// construction/worker action per unit (StepUnit) [05 "Factory production lifecycle"]
