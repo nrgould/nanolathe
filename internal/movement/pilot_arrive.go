@@ -133,6 +133,12 @@ type arriveMember struct {
 	sx, sz     int64 // start, whole world units
 	bx, bz     int32 // place anchor
 	placed     bool
+	// layer, mapping and profile are the member's passability inputs,
+	// read once (have) by arriveUncross, which changes none of them.
+	layer   *ClassLayer
+	mapping MappingWordSource
+	profile Profile
+	have    bool
 }
 
 type arriveState struct {
@@ -147,6 +153,16 @@ type arriveState struct {
 	claim []uint32
 	gen   uint32
 	resv  []pool.Handle
+	// owners is scratch of one placing pass of BeginTick (ownersOn): entry i
+	// is pass<<16|h once the pass has asked about cell i, h the unit whose
+	// live order reserves the cell or 0 when none does. Nothing in the pass
+	// kills a unit or changes a queue head, so the answer changes only when
+	// adopt rewrites a row or reserves cells, and adopt forgets the entries
+	// of the old place and the new. Never read outside the pass, never
+	// saved: the checkpoint carries resv and rows, from which it is derived.
+	owners   []uint32
+	pass     uint16
+	ownersOn bool
 }
 
 func (ArrivePilot) state(s *System) *arriveState {
@@ -160,6 +176,8 @@ func (ArrivePilot) state(s *System) *arriveState {
 			st.claim = make([]uint32, n)
 			st.resv = make([]pool.Handle, n)
 			st.gen = 0
+			st.owners = make([]uint32, n)
+			st.pass = 0
 		}
 	}
 	return st
@@ -198,23 +216,61 @@ func (st *arriveState) reserve(s *System, h pool.Handle, ax, az, fx, fz int32) {
 	}
 }
 
+// beginOwners starts a placing pass: every owners entry of an earlier pass
+// is stale from here.
+func (st *arriveState) beginOwners() {
+	st.pass++
+	if st.pass == 0 {
+		clear(st.owners)
+		st.pass = 1
+	}
+	st.ownersOn = true
+}
+
+// forgetOwners drops the pass's answers for the cells of a footprint.
+func (st *arriveState) forgetOwners(s *System, ax, az, fx, fz int32) {
+	w, hgt := s.Terrain.CellW, s.Terrain.CellH
+	for z := max(az, 0); z < min(az+fz, hgt); z++ {
+		for x := max(ax, 0); x < min(ax+fx, w); x++ {
+			st.owners[z*w+x] = 0
+		}
+	}
+}
+
 // reservedByOther reports whether a live order of a unit other than self
 // reserves cell (x, z).
 func (st *arriveState) reservedByOther(s *System, x, z int32, self pool.Handle) bool {
-	h := st.resv[z*s.Terrain.CellW+x]
-	if h == 0 || h == self {
-		return false
+	i := z*s.Terrain.CellW + x
+	var h pool.Handle
+	if !st.ownersOn {
+		h = st.liveReserver(s, i, x, z)
+	} else if e := st.owners[i]; uint16(e>>16) == st.pass {
+		h = pool.Handle(e)
+	} else {
+		h = st.liveReserver(s, i, x, z)
+		st.owners[i] = uint32(st.pass)<<16 | uint32(h)
+	}
+	return h != 0 && h != self
+}
+
+// liveReserver is the unit whose live order reserves cell i, (x, z), or 0.
+func (st *arriveState) liveReserver(s *System, i, x, z int32) pool.Handle {
+	h := st.resv[i]
+	if h == 0 {
+		return 0
 	}
 	r := handleRow(st.rows, h)
 	if r.node == nil || x < r.place.X || z < r.place.Z || x >= r.place.X+r.fx || z >= r.place.Z+r.fz {
-		return false
+		return 0
 	}
 	u := s.world.Unit(h)
 	if u == nil || !u.Alive {
-		return false
+		return 0
 	}
-	q := orders.QueueOfUnit(u)
-	return q != nil && q.Head() == r.node
+	if q := orders.QueueOfUnit(u); q == nil || q.Head() != r.node {
+		return 0
+	}
+	return h
 }
 
 // arriveGroundMover reports whether u is a finished grounded mobile unit a
@@ -290,6 +346,7 @@ func (p ArrivePilot) BeginTick(s *System, tick uint32) {
 	if len(st.fresh) == 0 {
 		return
 	}
+	st.beginOwners()
 	sort.Slice(st.fresh, func(i, j int) bool {
 		a, b := &st.fresh[i], &st.fresh[j]
 		if a.owner != b.owner {
@@ -320,6 +377,7 @@ func (p ArrivePilot) BeginTick(s *System, tick uint32) {
 		}
 		i = j
 	}
+	st.ownersOn = false
 }
 
 // footOf is a unit's footprint, at least one cell each way.
@@ -333,6 +391,11 @@ func (s *System) footOf(h pool.Handle) (int32, int32) {
 // adopt makes the order's goal the unit's place and reserves it.
 func (ArrivePilot) adopt(s *System, st *arriveState, h pool.Handle, n *orders.Node) {
 	row := st.row(h)
+	if st.ownersOn {
+		// The cells of the old place may answer differently once the row
+		// names another place or order.
+		st.forgetOwners(s, row.place.X, row.place.Z, row.fx, row.fz)
+	}
 	row.seen, row.node = n, n
 	row.x, row.z = n.GoalX, n.GoalZ
 	row.fx, row.fz = s.footOf(h)
@@ -341,6 +404,9 @@ func (ArrivePilot) adopt(s *System, st *arriveState, h pool.Handle, n *orders.No
 	row.bestD, row.bestAt = -1, 0
 	row.stood = false
 	st.reserve(s, h, row.place.X, row.place.Z, row.fx, row.fz)
+	if st.ownersOn {
+		st.forgetOwners(s, row.place.X, row.place.Z, row.fx, row.fz)
+	}
 }
 
 // setGoal writes a place into an order that has not installed its goal yet.
@@ -491,8 +557,10 @@ func (s *System) arriveUncross(ms []arriveMember, learned *LearnedTerrain) {
 		return int64(m.bx)*16 + int64(m.fx)*8, int64(m.bz)*16 + int64(m.fz)*8
 	}
 	passable := func(m *arriveMember, x, z int32) bool {
-		return s.slotPassable(s.existingLayer(m.u.Handle), s.slotMappingWord(m.u), learned,
-			s.ProfileFor(m.u.Handle), m.u.Owner, x, z, m.fx, m.fz)
+		if !m.have {
+			m.layer, m.mapping, m.profile, m.have = s.existingLayer(m.u.Handle), s.slotMappingWord(m.u), s.ProfileFor(m.u.Handle), true
+		}
+		return s.slotPassable(m.layer, m.mapping, learned, m.profile, m.u.Owner, x, z, m.fx, m.fz)
 	}
 	for pass := 0; pass < arriveUncrossPasses; pass++ {
 		swapped, pairs := false, 0
@@ -587,17 +655,24 @@ func (p ArrivePilot) nearestFree(s *System, st *arriveState, u *units.Unit, ax, 
 	}
 	for r := int32(0); r <= arriveSearchRadius; r++ {
 		best, bx, bz := int64(-1), int32(0), int32(0)
-		for z := az - r; z <= az+r; z++ {
-			for x := ax - r; x <= ax+r; x++ {
-				if max(absInt32(x-ax), absInt32(z-az)) != r {
-					continue
-				}
-				ddx, ddz := int64(x-ax), int64(z-az)
-				d := ddx*ddx + ddz*ddz
-				if (best < 0 || d < best) && free(x, z) {
-					best, bx, bz = d, x, z
-				}
+		try := func(x, z int32) {
+			ddx, ddz := int64(x-ax), int64(z-az)
+			d := ddx*ddx + ddz*ddz
+			if (best < 0 || d < best) && free(x, z) {
+				best, bx, bz = d, x, z
 			}
+		}
+		// The ring's cells row by row, west to east: the whole first and
+		// last rows, and between them the two ends of each row.
+		for z := az - r; z <= az+r; z++ {
+			if z == az-r || z == az+r {
+				for x := ax - r; x <= ax+r; x++ {
+					try(x, z)
+				}
+				continue
+			}
+			try(ax-r, z)
+			try(ax+r, z)
 		}
 		if best >= 0 {
 			return bx, bz, true
