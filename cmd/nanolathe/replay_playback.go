@@ -642,7 +642,9 @@ func (g *gameShell) enterReplayPlayback(p *replayPlayback) error {
 	// The loading transition's second half, as a fresh battle takes it: the
 	// battle takes the chosen display size before its HUD opens.
 	g.applyDisplayMode(clPtr)
-	battle, err := composeBattleEntryDetached(sess, sess.Catalog, g.cs, g, nil)
+	// A recorded room's battle draws from the room's content, which the
+	// playback holds until it is released with the battle (§16.8).
+	battle, err := composeBattleEntryFrom(sess, sess.Catalog, g.cs, roomModelMount(p.roomFS), g, nil)
 	if err != nil {
 		p.release()
 		return err
