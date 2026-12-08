@@ -24,6 +24,14 @@ const (
 	playoutPumpBudget = playoutInterval
 	// playoutNormalSpeed is retail's speed 10 on its 1..20 scale [01 §4.3].
 	playoutNormalSpeed = 10
+	// The relay may seal below the room's speed while it follows a slow
+	// seat (DESIGN_MULTIPLAYER §4.4). The client then releases at the
+	// arrival interval it observes over playoutObserveWindow, once that is
+	// more than playoutFollowSlack per mille slower than the room's; host
+	// steps quantize arrivals by up to one step, so a smaller difference is
+	// not distinguishable from a room at speed and is ignored.
+	playoutObserveWindow = 2 * time.Second
+	playoutFollowSlack   = 30
 )
 
 // playoutIntervals are the normal and catch-up tick periods at speed: the
@@ -47,15 +55,49 @@ type playoutClock struct {
 	// speed is the room's game speed the grants are played at, 1..20; zero
 	// means normal. Only the host caller sets it, from the relay's note.
 	speed uint8
+	// Arrival observation: grants counted since since, the depth left
+	// after the previous call, the speed being observed, and the observed
+	// arrival interval when it is the one releases follow, else zero.
+	since    time.Time
+	arrived  int
+	held     int
+	observed uint8
+	follow   time.Duration
+}
+
+// observe counts the grants that arrived since the previous call and, once a
+// window has passed, the interval releases follow: the observed arrival
+// interval when the relay seals clearly slower than the room's speed, never
+// faster than it.
+func (p *playoutClock) observe(now time.Time, depth int, normal time.Duration) {
+	if p.observed != p.speed || p.since.IsZero() {
+		p.observed, p.since, p.arrived, p.follow = p.speed, now, 0, 0
+	} else if depth > p.held {
+		p.arrived += depth - p.held
+	}
+	p.held = depth
+	if elapsed := now.Sub(p.since); elapsed >= playoutObserveWindow {
+		p.follow = 0
+		if p.arrived > 0 {
+			if every := elapsed / time.Duration(p.arrived); every*1000 > normal*(1000+playoutFollowSlack) {
+				// Err slow: a backlog drains at the catch-up interval, an
+				// underrun stops for a refill.
+				p.follow = every + every/50
+			}
+		}
+		p.since, p.arrived = now, 0
+	}
 }
 
 // due reports how many of depth received grants to run now. The window host
 // calls Pump once per 30 Hz host step, and those steps land on display
 // refreshes rather than on exact deadlines, so one call may owe several ticks.
-func (p *playoutClock) due(depth int) int {
+func (p *playoutClock) due(depth int) (n int) {
 	now := p.now()
 	normal, catchup := playoutIntervals(p.speed)
 	burstLimit := int(playoutLateness/catchup) + 1
+	p.observe(now, depth, normal)
+	defer func() { p.held -= n }()
 	if !p.running {
 		// Keep one granted tick behind the first execution, at entry and
 		// after an underrun. While running, that reserve may absorb jitter.
@@ -81,14 +123,15 @@ func (p *playoutClock) due(depth int) int {
 	if now.Sub(p.next) > playoutLateness {
 		p.next = now.Add(-playoutLateness)
 	}
-	n := 0
+	n = 0
 	for n < burstLimit && !now.Before(p.next) {
 		if n == depth {
 			p.running = false
 			break
 		}
-		// Excess backlog drains at no more than 33 Hz.
-		interval := normal
+		// Excess backlog drains at no more than 33 Hz. Steady releases
+		// follow a relay that seals below the room's speed.
+		interval := max(normal, p.follow)
 		if depth-n > 2 {
 			interval = catchup
 		}
@@ -105,4 +148,5 @@ func (p *playoutClock) postpone(k int) {
 	_, catchup := playoutIntervals(p.speed)
 	p.next = p.next.Add(-time.Duration(k) * catchup)
 	p.running = true
+	p.held += k
 }

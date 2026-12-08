@@ -202,6 +202,10 @@ func (r *hostedRoom) run() {
 	// speed is the room's game speed, 1..20 with 10 normal; only a version-9
 	// seat's request changes it (hosted_speed.go, DESIGN_MULTIPLAYER §4.4).
 	speed := uint8(HostedNormalSpeed)
+	// pace eases the seal interval to the slowest followed seat's rate and
+	// back to the speed's own (hosted_pace.go, DESIGN_MULTIPLAYER §4.4).
+	var pace hostedPace
+	pace.reset(speed)
 	seal := time.NewTimer(time.Hour)
 	seal.Stop()
 	defer seal.Stop()
@@ -470,7 +474,7 @@ func (r *hostedRoom) run() {
 	arm := func() {
 		low, _ := progress.slowest()
 		if started && !opening && progress.playing() > 0 && ready == nil && progress.terminal == 0 && tick-low < hostedMaxAhead {
-			seal.Reset(max(0, time.Until(lastSeal.Add(hostedTickInterval(speed)))))
+			seal.Reset(max(0, time.Until(lastSeal.Add(pace.interval()))))
 			ready = seal.C
 		}
 	}
@@ -582,16 +586,8 @@ func (r *hostedRoom) run() {
 				return
 			}
 			tick++
-			// Keep the 30 Hz phase when the timer wakes late, so wake-up delay
-			// does not accumulate into sealing below 30 Hz. A longer gap, such
-			// as a wait at the lead bound, restarts the phase without a burst.
 			now := time.Now()
-			interval := hostedTickInterval(speed)
-			if next := lastSeal.Add(interval); !lastSeal.IsZero() && now.Sub(next) < interval {
-				lastSeal = next
-			} else {
-				lastSeal = now
-			}
+			lastSeal = hostedNextPhase(lastSeal, now, pace.interval())
 			sealed[tick%(hostedMaxAhead+1)] = now
 			stats.tickAt(now)
 			commands := pending.release(now)
@@ -607,6 +603,7 @@ func (r *hostedRoom) run() {
 				return
 			}
 			spectate(toAll(body))
+			pace.seal(now, tick, &progress)
 			arm()
 			if tick%30 == 0 {
 				publish()
@@ -994,6 +991,7 @@ func (r *hostedRoom) run() {
 					continue
 				}
 				speed = want
+				pace.reset(speed)
 				// The note goes ahead of the next grant on every seat's queue,
 				// so every client starts the new rate at the same tick.
 				body := encodeHostedSpeedNote(HostedSpeedNote{Seat: p.seat, Speed: speed})

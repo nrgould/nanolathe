@@ -328,6 +328,78 @@ retracted, so a request in flight across a speed change only alters when
 ticks run. This is a Nanolathe online policy: every player may change speed,
 as in retail (§3.3), with the relay as the one clock.
 
+**Following the slowest seat: Nanolathe online policy (user-authorized
+2026-12-08).** It applies to every online room in every gameplay mode,
+Strict 3.1 included, because it decides only when ticks are sealed.
+
+- *Before.* The relay sealed at the room's speed and waited only at the
+  30-tick lead bound (§16.5.2). A seat that could not simulate at that speed
+  sat at the bound for the rest of the battle: its commands landed up to a
+  second late, its client ran flat out in catch-up, and every other seat
+  received grants in the bursts of its acknowledgements.
+- *Why.* A room can never run faster than its slowest participant (Pacing,
+  above). Sealing at the rate that seat sustains gives the same tick rate
+  with an even stream and a short lag for everyone.
+- *Behavior.* A controller owned by the room loop (`hostedPace`,
+  `internal/relay/hosted_pace.go`) keeps a sample of the sealed tick and
+  every followed seat's acknowledged tick at each seal, and judges each seat
+  over the last second. It follows only seats still playing whose result is
+  not final, and judges a seat only once it has acknowledged. A seat falls
+  behind when it acknowledges below the seal rate and its lag grows: by at
+  least 3 ticks over the second and in both halves of it, with
+  acknowledgements below 95% of the seal rate; or, for a seat the room has
+  already slowed for, by 3 ticks above the lag it kept up with before, with
+  acknowledgements below 99%; or while it holds the room at the lead bound,
+  again below 99%. The condition must persist for 200 ms. The room then seals
+  at 92% of that seat's measured acknowledgement rate, so its backlog
+  drains, and waits a full second of new samples before judging again. It
+  holds that rate until the seat's lag is back within one tick of the lag it
+  kept up with, scaled to the new rate. While no followed seat's lag grows
+  by more than a tick or shrinks by two over the window, the rate rises by
+  1.2% of the speed's rate every 250 ms, about 5% a second, until it is the
+  speed's own. A speed change resets the controller to the new speed.
+- *Not a distant seat.* Lag size alone never decides. A seat with a long
+  round trip that keeps up acknowledges at the seal rate with a constant
+  delay, so its lag does not grow. A seat whose round trip is longer than
+  the lead bound lasts at the room's speed (500 ms at speed 20) holds the
+  room at the bound and is followed, since the room cannot run faster for
+  it anyway: in the simulation a 600 ms seat is followed, a 450 ms seat is
+  not.
+- *Cost to the player.* Everyone plays at the slow seat's pace, which the
+  lead bound already imposed; nobody is told which seat the room follows,
+  since naming it would need a protocol change.
+- *Boundaries.* Nothing on the wire changes: no message, field or version.
+  The lead bound stays as the backstop, ten seconds without progress still
+  fails the room, and the rate has no other floor. A seat that stops
+  acknowledging gives no rate to follow and is left to those rules, and so
+  is one that has acknowledged nothing for the last 200 ms: a link outage on
+  a machine that keeps up looks like that and ends in one burst of
+  acknowledgements, while a slow machine acknowledges steadily at a lower
+  rate. The silent span equals the persistence span, so no outage of any
+  length slows the room. While
+  every seat keeps up the interval is exactly the speed's own, so the
+  loop's phase-keeping is untouched.
+- *Determinism.* Pacing never changes what a tick computes (§5.1); no
+  simulation package reads the controller, and no fingerprint moves.
+- *Verification.* `internal/relay/hosted_pace_test.go` simulates seats with
+  injected time and the room loop's arm and seal rules. Five seats with
+  round trips from 0 to 300 ms and 40 ms of acknowledgement jitter leave the
+  interval at the speed's own for 60 s at speeds 1, 5, 10, 15 and 20. A seat
+  sustaining 70% of speed 20 is followed within 1.5 s; from 3 s to 30 s the
+  seal rate averages 96.6% to 97.1% of that seat's rate over eight seeds,
+  each second between 88% and 110% of it as the rate probes upward and
+  falls back about every 5 s, with no wait at the lead bound and at most 5.1
+  ticks of lag beyond a keeping-up seat's. When the seat recovers the room is
+  back at its speed within 5.5 to 8.6 s. A seat dropping to 60% for 5 s in
+  every 10 is followed down within each drop at speeds 10 and 20 with no
+  wait at the lead bound and no slowdown while it runs at full capacity;
+  at the gentle rise the room regains only 70% to 80% of its speed before
+  the next drop. A seat whose result is final, or that has left, stops being
+  followed. A seat that keeps up and loses its link for 300 ms to 2 s at
+  speeds 5 to 20 never slows the room; before the silent-seat rule an 800 ms
+  outage at speed 10 cut the room to 21% of its rate and took 19 s to
+  recover.
+
 **Pause and speed are pacing, not world state.** No phase of the tick reads
 the pause bit or either speed word; their readers are the host loop, the
 HUD's publication and the single-player paused-input boundary. Speed is
@@ -348,10 +420,11 @@ instead, as above. Retail's multiplayer clock path
 (`AdvanceMP`, [DESIGN_RUNTIME_DETERMINISM §3.4](DESIGN_RUNTIME_DETERMINISM.md))
 stays unused.
 
-**Later (M6).** A pacing state table: the bounds after which grants slow
-for everyone, the waiting-for-player state, and the bound after which a
-connected seat that makes no progress enters the drop state (§11.1, Q28,
-§19 O17).
+**Later (M6).** A pacing state table: the waiting-for-player state, the
+bound after which a connected seat that makes no progress enters the drop
+state (§11.1, Q28, §19 O17), and showing players which seat the room is
+following, which needs a protocol change. Slowing grants for everyone is
+the policy above (Q36).
 
 ### 4.5 Pumps are part of the stream
 
@@ -2466,6 +2539,7 @@ finding.
 | Q33 | Retail's sharing and alliance commands — share toggles and thresholds, SHARE-screen gifts of metal, energy, units and map information, Allies-window declarations and shared victory — are seat commands in every online mode, applied on their tick in stream order (Q22, Q25). A negative gift needs the cheat permission (Q8); Survival's attacker is not a gift target. Single-player refuses them, as retail runs them only in a networked session (§7.1). |
 | Q34 | A room names its content — base archives, official add-ons and the room map's package — and every seat, the host included, plays the battle on exactly that content. Joining fetches what the catalogues supply without asking and names what it cannot get before anyone is ready; the host may turn optional content off for the room; loose files in the simulation directories are never used online (§16.8). |
 | Q35 | A person may join a lobby room as a spectator, approved 2026-12-06: before Start only, at most four per room, never in a self-starting room. A spectator holds no seat or configuration row, is not shown to the players, sends nothing after its hello, has no chat, and receives the stream with no delay. It composes the battle as slot 0's machine does and views any player or the whole map; it never holds up, paces or fails the room (§16.9). |
+| Q36 | The relay eases its seal rate to what the slowest playing seat sustains and back to the room's speed when it recovers, in every gameplay mode, approved 2026-12-08. It decides from that seat's acknowledgement rate and lag growth, never lag size alone; the 30-tick lead bound and the ten-second progress rule stay; the client releases grants at the arrival rate it observes when that is clearly below the room's speed. No protocol change (§4.4, §16.5.2). |
 
 ## 16. Delivery plan
 
@@ -6123,8 +6197,10 @@ joining it with a second socket and acknowledging at 30 Hz.
 #### 16.5.2 Continuous grants and client playout
 
 **Relay pacing.** After every seat is opening-ready (§16.6.1), a room seals
-at most 30 ticks a second without waiting to acknowledge every tick. Seals
-keep a 30 Hz phase: a
+at most at its speed's rate, 30 ticks a second at speed 10, without waiting
+to acknowledge every tick, and below that rate while it follows a seat
+that cannot keep up (§4.4, "Following the slowest seat"; Q36). Seals keep
+the interval's phase: a
 timer that wakes late does not delay the next seal, and only a gap of a
 whole interval or more, such as a wait at the lead bound, restarts the
 phase without a burst. Only released stream positions are sealed. A room
@@ -6173,7 +6249,16 @@ one-tick reserve (about 33 ms) and a steady-state release of at most 30
 ticks a second. It starts with two grants and refills the reserve after an
 underrun. A lone final grant waits at most two normal intervals, so a final
 tick never waits forever for a second grant. Catch-up runs at most 33 ticks
-a second when more than two grants are waiting.
+a second when more than two grants are waiting. When the relay seals below
+the room's speed (§4.4), steady releases follow the arrival interval the
+client counts over each two seconds, 2% slower so that any error builds a
+backlog for catch-up rather than an underrun, once that interval is more
+than 3% longer than the room's; it is never shorter than the room's.
+Releasing at the room's interval would underrun and refill in a short
+cycle: with grants at 80% of speed 10 on a 60 Hz display, 45 gaps of
+100 ms in 15 s, against none longer than 70 ms when following
+(`TestPlayoutFollowsSlowedGrants`). A relay within 3% of the room's speed
+keeps the room's interval and its occasional underrun.
 
 The window host calls Pump once per 30 Hz host step, and its steps land on
 display refreshes, so they arrive unevenly. A hidden browser page makes no
