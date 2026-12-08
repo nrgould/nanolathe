@@ -102,20 +102,22 @@ func TestFrameResetRetainsNestedCapacities(t *testing.T) {
 	if f.Tick != 0 || f.Paused || len(f.Units) != 0 || len(f.Effects) != 0 || len(f.OrderQueues) != 0 || len(f.Events) != 0 {
 		t.Fatalf("frame scalar/top-level reset failed: %#v", f)
 	}
-	if got := f.Units[:1][0].Pieces; len(got) != 0 || cap(got) != 3 {
-		t.Fatalf("unit pieces len/cap = %d/%d", len(got), cap(got))
+	// The bulk channels keep their bodies, nested storage and all, beneath
+	// the truncated length; their writer reslices it (Reset's comment).
+	if got := f.Units[:1][0].Pieces; cap(got) != 3 {
+		t.Fatalf("unit pieces cap = %d", cap(got))
 	}
-	if got := f.Effects[:1][0].DurationsA; len(got) != 0 || cap(got) != 3 {
-		t.Fatalf("effect durations A len/cap = %d/%d", len(got), cap(got))
+	if got := f.Effects[:1][0].DurationsA; cap(got) != 3 {
+		t.Fatalf("effect durations A cap = %d", cap(got))
 	}
-	if got := f.OrderQueues[:1][0].Primary; len(got) != 0 || cap(got) != 3 {
-		t.Fatalf("primary queue len/cap = %d/%d", len(got), cap(got))
+	if got := f.OrderQueues[:1][0].Primary; cap(got) != 3 {
+		t.Fatalf("primary queue cap = %d", cap(got))
 	}
-	if got := f.OrderQueues[:1][0].Secondary; len(got) != 0 || cap(got) != 3 {
-		t.Fatalf("secondary queue len/cap = %d/%d", len(got), cap(got))
+	if got := f.OrderQueues[:1][0].Secondary; cap(got) != 3 {
+		t.Fatalf("secondary queue cap = %d", cap(got))
 	}
-	if got := f.OrderQueues[:1][0].Primary[:1][0].Route; len(got) != 0 || cap(got) != 3 {
-		t.Fatalf("primary route len/cap = %d/%d", len(got), cap(got))
+	if got := f.OrderQueues[:1][0].Primary[:1][0].Route; cap(got) != 3 {
+		t.Fatalf("primary route cap = %d", cap(got))
 	}
 	if got := f.Events[:1][0].DurationsB; len(got) != 0 || cap(got) != 3 {
 		t.Fatalf("event durations B len/cap = %d/%d", len(got), cap(got))
@@ -168,8 +170,8 @@ func TestFrameRadarResetRetainsContactStorage(t *testing.T) {
 	if len(f.Radar.Contacts) != 0 || cap(f.Radar.Contacts) != 2 {
 		t.Fatalf("radar top-level storage len/cap = %d/%d contacts", len(f.Radar.Contacts), cap(f.Radar.Contacts))
 	}
-	if got := f.Radar.Contacts[:1][0].Rings; len(got) != 0 || cap(got) != 3 {
-		t.Fatalf("radar nested ring storage len/cap = %d/%d", len(got), cap(got))
+	if got := f.Radar.Contacts[:1][0].Rings; cap(got) != 3 {
+		t.Fatalf("radar nested ring storage cap = %d", cap(got))
 	}
 }
 

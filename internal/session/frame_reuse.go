@@ -6,27 +6,10 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/orders"
 )
 
-// reserveUnitView extends the destination by one element WITHOUT clearing it,
-// so the caller can save the nested piece and cargo storage Frame.Reset left
-// there and then write the view straight into the element. A frame without
-// reserved capacity still grows (append), so a session published before any
-// Frame.Reserve call works.
-//
-// The publication used to build a UnitView as a value and hand it here to be
-// copied in. The struct is 256 bytes and the loop runs once per live unit per
-// tick, so that copy was one of the largest single costs in the publication;
-// writing through the element removes it. The element's contents are fully
-// overwritten by the caller's struct assignment, exactly as the copy did.
-func reserveUnitView(dst []frame.UnitView) []frame.UnitView {
-	if i := len(dst); i < cap(dst) {
-		return dst[:i+1]
-	}
-	return append(dst, frame.UnitView{})
-}
-
-// reserveFeatureView is the same reservation for the feature channel, whose
-// view is 208 bytes and whose loop runs once per live feature per tick -- six
-// thousand of them on the benchmark's map.
+// reserveFeatureView extends the destination by one element WITHOUT clearing
+// it, so the caller can keep what Frame.Reset retained there. The feature
+// channel's view is 208 bytes and this loop runs once per live feature per
+// tick -- six thousand of them on the benchmark's map.
 func reserveFeatureView(dst []frame.FeatureView) []frame.FeatureView {
 	if i := len(dst); i < cap(dst) {
 		return dst[:i+1]

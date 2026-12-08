@@ -28,6 +28,14 @@ func TestParallelPublicationMatchesSerialRetail(t *testing.T) {
 	s.publishWorkerLimit = -1
 	s.publishPausedSnapshot(tick)
 	serial := flattenFrame(s.Snapshot.Current())
+	// Every worker count, each republication landing in a frame slot that
+	// still holds an earlier tick's frame (Frame.Reset keeps the bulk
+	// channels' bodies).
+	for _, limit := range []int{1, 3, 5} {
+		s.publishWorkerLimit = limit
+		s.publishPausedSnapshot(tick)
+		compareFlatFrames(t, serial, flattenFrame(s.Snapshot.Current()))
+	}
 	s.publishWorkerLimit = 0
 	s.publishPausedSnapshot(tick)
 	parallel := flattenFrame(s.Snapshot.Current())

@@ -11,6 +11,7 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/orders"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
+	"github.com/nanolathe-gg/nanolathe/internal/units"
 )
 
 // TestParallelUnitChannelMatchesSerialPublication locks the unit channel's
@@ -49,6 +50,68 @@ func TestParallelUnitChannelMatchesSerialPublication(t *testing.T) {
 	s.publishPausedSnapshot(1)
 	parallel := flattenFrame(s.Snapshot.Current())
 	compareFlatFrames(t, serial, parallel)
+}
+
+// TestPublicationIdenticalAcrossWorkerCounts locks the committed frame to the
+// inline build for every worker count, over frame slots that still hold an
+// earlier, larger publication (INVARIANTS I1 "Parallel simulation exception").
+// Frame.Reset leaves the bulk channels' element bodies and nested storage in
+// place, so each writer must assign every field and reslice what it appends
+// to; a stale queue, order or piece would show here as a difference.
+func TestPublicationIdenticalAcrossWorkerCounts(t *testing.T) {
+	def := &content.UnitDef{DefinitionHeader: content.DefinitionHeader{CanonicalKey: "parallel-fixture"}, MaxDamage: 100}
+	build := func(count int, queued func(i int) int) *units.World {
+		w := newSessionFixtureWorld(count+16, nil)
+		for i := 0; i < count; i++ {
+			h, err := w.Create(def, uint8(i%3), numeric.Fixed(int32(i%40)<<16), 0, numeric.Fixed(int32(i/40)<<16))
+			if err != nil {
+				t.Fatalf("create %d: %v", i, err)
+			}
+			q := orders.QueueForUnit(w.Unit(h))
+			for k := 0; k < queued(i); k++ {
+				q.Push(orders.Lookup("Move_Ground"), orders.Node{Owner: h, GoalX: numeric.Fixed(int32(i+k) << 16), GoalZ: numeric.Fixed(int32(k) << 16)})
+			}
+		}
+		return w
+	}
+	// The earlier battle: more units, and a queue of up to three orders on
+	// most of them.
+	large := build(9*publishChunkUnits+7, func(i int) int { return i % 4 })
+	// The battle compared: fewer units, sparser and shorter queues, so every
+	// channel shrinks over storage the earlier one filled.
+	small := build(6*publishChunkUnits+13, func(i int) int {
+		if i%5 == 0 || i == 6*publishChunkUnits+12 {
+			return 1 + i%2
+		}
+		return 0
+	})
+
+	s := &Session{Snapshot: frame.NewBuffer(), Units: large, LocalOwner: 0}
+	// Inline, then one to five workers (0 is the default, publishWorkers).
+	limits := []int{-1, 1, 2, 3, 0}
+	tick := uint32(1)
+	for _, limit := range limits {
+		s.publishWorkerLimit = limit
+		s.publishSnapshot(tick)
+		tick++
+	}
+	s.Units = small
+	var want []string
+	for round := 0; round < 2; round++ {
+		for _, limit := range limits {
+			s.publishWorkerLimit = limit
+			s.publishPausedSnapshot(tick)
+			got := flattenFrame(s.Snapshot.Current())
+			if want == nil {
+				want = got
+				if n := len(s.Snapshot.Current().OrderQueues); n == 0 || n >= len(s.Snapshot.Current().Units) {
+					t.Fatalf("compared battle publishes %d order queues for %d units; the test needs a sparse set", n, len(s.Snapshot.Current().Units))
+				}
+				continue
+			}
+			t.Run(fmt.Sprintf("round%d-limit%d", round, limit), func(t *testing.T) { compareFlatFrames(t, want, got) })
+		}
+	}
 }
 
 // flattenFrame lists every exported value of f as "path=value" lines, slices
@@ -110,7 +173,7 @@ func compareFlatFrames(t *testing.T, serial, parallel []string) {
 // appendOrderQueueView appends src's queue view to dst through the unit
 // channel's own writer, for tests that build one view outside a publication.
 func appendOrderQueueView(dst []frame.OrderQueueView, src orders.SnapshotQueue, cat *content.Catalog) []frame.OrderQueueView {
-	dst = reserveOrderQueueView(dst)
+	dst = extendKeep(dst, len(dst)+1)
 	setOrderQueueView(dst, len(dst)-1, src, cat)
 	return dst
 }

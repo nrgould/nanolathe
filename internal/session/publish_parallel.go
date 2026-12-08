@@ -1,6 +1,7 @@
 package session
 
 import (
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -19,10 +20,13 @@ import (
 // The output is the serial builder's, byte for byte, whatever the workers'
 // scheduling:
 //
-//   - Everything order-dependent is decided on the calling goroutine before a
-//     worker starts: the live-unit list in pool-slot order (I1), each unit's
-//     presentation identity in that order, which units publish an order queue,
-//     and so the index of every unit's view, contact and queue view.
+//   - Everything order-dependent is decided on the calling goroutine before
+//     any executor builds the chunk it concerns: the live-unit list in
+//     pool-slot order (I1), each unit's presentation identity in that order,
+//     which units publish an order queue, and so the index of every unit's
+//     view, contact and queue view. The workers start first and follow the
+//     plan chunk by chunk, each chunk released with an atomic store after its
+//     entries are written (startUnitChannel).
 //   - The list is cut into fixed-size chunks, a function of the unit count
 //     alone. A chunk writes only its own units' elements, at their final
 //     indices, so the chunks are disjoint whichever goroutine claims one; the
@@ -47,10 +51,12 @@ const (
 	publishChunkUnits = 32
 	// publishWorkers is the most worker goroutines one publication starts;
 	// the calling goroutine works beside them. Fixed, so the split never
-	// depends on the host (I1). Four measured best on HugeBattle: two and
-	// three left the publication longer, six spent more processor time
-	// without shortening it (docs/SIM_BENCHMARK.md "Publication comparison").
-	publishWorkers = 4
+	// depends on the host (I1); the published frame is the same for any
+	// count. On the 5,000-unit benchmark (about 4,400 live units) eight
+	// shortened the publication from about 1.4 ms to 0.9 ms against four;
+	// six landed between, and twelve were slower than eight, the last of
+	// them starting hundreds of microseconds late.
+	publishWorkers = 8
 	// publishParallelMinUnits is the live-unit count below which the channel
 	// is built inline: starting and joining workers costs more than they save.
 	publishParallelMinUnits = 4 * publishChunkUnits
@@ -81,6 +87,14 @@ type unitChannel struct {
 	bank   bool
 	chunks int
 	next   atomic.Int64 // the next unclaimed chunk
+	// planned is how many chunks, from the first, the calling goroutine has
+	// planned: their identities, queue flags and first queue indices are
+	// written. An executor builds a chunk only once it is planned.
+	planned atomic.Int64
+	// stopped tells an executor waiting on the plan that the publication was
+	// abandoned.
+	stopped    atomic.Bool
+	queueCount int // the published order queues, once planned
 
 	// scratch is one staging record per executor: [0] for the calling
 	// goroutine, [w+1] for worker w.
@@ -117,33 +131,14 @@ func (s *Session) startUnitChannel(published *frame.Frame, viewer uint8, reveal,
 	c.queued = resizeKeep(c.queued, n)
 	c.chunks = (n + publishChunkUnits - 1) / publishChunkUnits
 	c.queueAt = resizeKeep(c.queueAt, c.chunks)
-	queues := int32(0)
-	for i, u := range c.live {
-		if i%publishChunkUnits == 0 {
-			c.queueAt[i/publishChunkUnits] = queues
-		}
-		// Identities are allocated in slot order from one counter [I6].
-		c.ids[i] = publication.unitIdentity(u)
-		c.queued[i] = unitQueuePublished(u)
-		if c.queued[i] {
-			queues++
-		}
-	}
-	// Grow each channel to its final length in place. The reservations keep
-	// the bodies Frame.Reset retained beneath the truncated length, so every
-	// element's nested piece, cargo, order and ring storage is reused.
-	c.views = published.Units[:0]
-	for len(c.views) < n {
-		c.views = reserveUnitView(c.views)
-	}
-	c.queues = published.OrderQueues[:0]
-	for len(c.queues) < int(queues) {
-		c.queues = reserveOrderQueueView(c.queues)
-	}
-	c.contacts = published.Radar.Contacts[:0]
-	for len(c.contacts) < n {
-		c.contacts = reserveRadarContact(c.contacts)
-	}
+	// Grow each channel in place: the views and contacts to their final
+	// length, the queues to their bound, one per unit, until the plan below
+	// has counted them. The bodies Frame.Reset retained beneath the truncated
+	// length are kept, so every element's nested piece, cargo, order and ring
+	// storage is reused.
+	c.views = extendKeep(published.Units, n)
+	c.queues = extendKeep(published.OrderQueues, n)
+	c.contacts = extendKeep(published.Radar.Contacts, n)
 	workers := 0
 	if n >= publishParallelMinUnits && s.publishWorkerLimit >= 0 {
 		workers = min(publishWorkers, c.chunks-1)
@@ -155,14 +150,46 @@ func (s *Session) startUnitChannel(published *frame.Frame, viewer uint8, reveal,
 		c.scratch = append(c.scratch, make([]unitPublishScratch, workers+1-len(c.scratch))...)
 	}
 	c.next.Store(0)
+	c.planned.Store(0)
+	c.stopped.Store(false)
 	c.failure.Store(nil)
 	c.pending = true
+	// The workers start before the plan, which they follow chunk by chunk: a
+	// worker's first instructions run tens to hundreds of microseconds after
+	// its start, time the calling goroutine spends planning. Until the plan
+	// completes, a panic here stops them and joins them before it unwinds.
 	if workers > 0 {
 		c.wg.Add(workers)
 		for w := 0; w < workers; w++ {
 			go s.unitChannelWorker(c, &c.scratch[w+1])
 		}
 	}
+	planned := false
+	defer func() {
+		if !planned {
+			s.abandonUnitChannel(c)
+		}
+	}()
+	queues := int32(0)
+	for k := 0; k < c.chunks; k++ {
+		c.queueAt[k] = queues
+		lo := k * publishChunkUnits
+		hi := min(lo+publishChunkUnits, n)
+		for i := lo; i < hi; i++ {
+			u := c.live[i]
+			// Identities are allocated in slot order from one counter [I6].
+			c.ids[i] = publication.unitIdentity(u)
+			c.queued[i] = unitQueuePublished(u)
+			if c.queued[i] {
+				queues++
+			}
+		}
+		// Chunk k's identities, queue flags and first queue index are
+		// written; release it to the executors.
+		c.planned.Store(int64(k + 1))
+	}
+	c.queueCount = int(queues)
+	planned = true
 	return c
 }
 
@@ -175,6 +202,7 @@ func (s *Session) unitChannelWorker(c *unitChannel, scratch *unitPublishScratch)
 			// Stop the other executors claiming further chunks; the frame
 			// is abandoned with the panic.
 			c.next.Store(int64(c.chunks))
+			c.stopped.Store(true)
 			s.stripChannel.stop()
 		}
 	}()
@@ -193,6 +221,12 @@ func (s *Session) buildUnitChunks(c *unitChannel, scratch *unitPublishScratch) {
 		}
 		lo := k * publishChunkUnits
 		hi := min(lo+publishChunkUnits, len(c.live))
+		for c.planned.Load() <= int64(k) {
+			if c.stopped.Load() {
+				return
+			}
+			runtime.Gosched()
+		}
 		q := int(c.queueAt[k])
 		for i := lo; i < hi; i++ {
 			u := c.live[i]
@@ -233,7 +267,7 @@ func (s *Session) finishUnitChannel(published *frame.Frame, c *unitChannel) {
 		panic(p.value)
 	}
 	published.Units = c.views
-	published.OrderQueues = c.queues
+	published.OrderQueues = c.queues[:c.queueCount]
 	published.Radar.Contacts = c.contacts
 }
 
@@ -246,6 +280,7 @@ func (s *Session) abandonUnitChannel(c *unitChannel) {
 	}
 	c.pending = false
 	c.next.Store(int64(c.chunks))
+	c.stopped.Store(true)
 	s.stripChannel.stop()
 	c.wg.Wait()
 }
@@ -340,20 +375,14 @@ func resizeKeep[T any](s []T, n int) []T {
 	return s[:n]
 }
 
-// reserveOrderQueueView is reserveUnitView's form for the order-queue channel.
-func reserveOrderQueueView(dst []frame.OrderQueueView) []frame.OrderQueueView {
-	if i := len(dst); i < cap(dst) {
-		return dst[:i+1]
+// extendKeep returns s with length n, keeping every element body s's storage
+// already holds below n, nested storage included, and zero elements past its
+// capacity. The caller writes every element below n that it publishes.
+func extendKeep[T any](s []T, n int) []T {
+	if n <= cap(s) {
+		return s[:n]
 	}
-	return append(dst, frame.OrderQueueView{})
-}
-
-// reserveRadarContact is reserveUnitView's form for the radar contact channel.
-func reserveRadarContact(dst []frame.RadarContactView) []frame.RadarContactView {
-	if i := len(dst); i < cap(dst) {
-		return dst[:i+1]
-	}
-	return append(dst, frame.RadarContactView{})
+	return append(s[:cap(s)], make([]T, n-cap(s))...)
 }
 
 // setOrderQueueView writes one unit's queue view at its final index, keeping

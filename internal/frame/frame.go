@@ -1407,33 +1407,24 @@ func reserve[T any](s []T, n int) []T {
 // including nested routes, piece transforms, effect/cue durations, result
 // lists, visibility words, and fog channels.
 //
-// Unit, feature, radar contact and order view element bodies are retained
-// beneath the truncated length rather than zeroed (their nested slices are still
-// truncated to length zero): their writers assign every element they publish
-// in full and reslice its nested storage, and the feature writer
-// keeps a per-slot record of what it built so it can leave unchanged elements
-// alone (internal/session feature_publication.go). Every retained value
-// references only immutable catalog data or the frame's own nested storage,
-// so nothing transient is kept alive by leaving them in place.
+// The bulk channels — units, order queues and their orders, radar contacts,
+// effects, strips, projectiles, debris, fragments and features — keep their
+// element bodies beneath the truncated length untouched, nested storage
+// included: Reset only truncates each channel. Their one writer, the
+// session's publication, assigns every field of every element it publishes
+// and reslices each element's nested storage from length zero before
+// appending to it (internal/session publish_units.go, frame_reuse.go,
+// strips.go; the effect, debris and fragment snapshots), and the feature
+// writer keeps a per-slot record of what it built so it can leave unchanged
+// elements alone (internal/session feature_publication.go). Zeroing those
+// bodies here was a second full write of every element, megabytes of a slot
+// last touched two publications ago, on the tick thread before the
+// publication's workers start. A retained body holds catalog names, event
+// art names and the frame's own nested storage until its element is written
+// again; nothing reads it beneath the length.
 func (f *Frame) Reset() {
 	if f == nil {
 		return
-	}
-	for i := range f.Units {
-		f.Units[i].Pieces = f.Units[i].Pieces[:0]
-		f.Units[i].Cargo = f.Units[i].Cargo[:0]
-	}
-	for i := range f.Effects {
-		a, b := f.Effects[i].DurationsA, f.Effects[i].DurationsB
-		clear(a)
-		clear(b)
-		f.Effects[i] = EffectView{DurationsA: a[:0], DurationsB: b[:0]}
-	}
-	for i := range f.OrderQueues {
-		primary, secondary := f.OrderQueues[i].Primary, f.OrderQueues[i].Secondary
-		resetOrders(primary)
-		resetOrders(secondary)
-		f.OrderQueues[i] = OrderQueueView{Primary: primary[:0], Secondary: secondary[:0]}
 	}
 	for i := range f.Events {
 		a, b := f.Events[i].DurationsA, f.Events[i].DurationsB
@@ -1455,12 +1446,8 @@ func (f *Frame) Reset() {
 	f.Result.Winners = f.Result.Winners[:0]
 	f.Result.Losers = f.Result.Losers[:0]
 	f.Result.Scores = f.Result.Scores[:0]
-	clear(f.Projectiles)
-	clear(f.Debris)
-	clear(f.Fragments)
 	clear(f.Economy)
 	clear(f.Builds)
-	clear(f.Strips)
 	f.Units = f.Units[:0]
 	f.Projectiles = f.Projectiles[:0]
 	f.Features = f.Features[:0]
@@ -1508,9 +1495,6 @@ func (f *Frame) Reset() {
 	f.Fog.Ch0 = f.Fog.Ch0[:0]
 	f.Fog.Ch1 = f.Fog.Ch1[:0]
 	f.Visibility = VisibilityView{Visible: f.Visibility.Visible, WordVisible: f.Visibility.WordVisible}
-	for i := range f.Radar.Contacts {
-		f.Radar.Contacts[i].Rings = f.Radar.Contacts[i].Rings[:0]
-	}
 	f.Radar.Contacts = f.Radar.Contacts[:0]
 	f.Radar = RadarView{Contacts: f.Radar.Contacts}
 	f.Fog = FogView{Ch0: f.Fog.Ch0, Ch1: f.Fog.Ch1}
@@ -1536,19 +1520,6 @@ func (f *Frame) RestoreFog(source, version uint64) bool {
 	}
 	f.Fog = f.retainedFog
 	return true
-}
-
-// resetOrders truncates each order view's route and leaves the rest of the
-// body in place. Its one writer, the publication's order snapshot, assigns
-// every field of each view it publishes and appends the route from length
-// zero (internal/session frame_reuse.go), so zeroing the body and the route
-// points here was a second full write of every order in the slot, every tick.
-// The retained values are descriptor names, catalog keys and route points:
-// immutable data or the frame's own storage, as for the unit bodies.
-func resetOrders(s []OrderView) {
-	for i := range s {
-		s[i].Route = s[i].Route[:0]
-	}
 }
 
 // Buffer is the committed-frame buffer: preallocated slots the simulation
