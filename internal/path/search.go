@@ -275,6 +275,42 @@ func walkRay(start, target Cell, passable func(Cell) uint8, goal Goal, scale int
 	}
 }
 
+// rayMemo answers the setup ray's repeated passability reads from the
+// ray's own earlier answers. The wall follow probes the cells around each
+// cursor, and a cell beside one cursor position is usually probed again from
+// the next one; the greedy walk resumed at a rejoin re-reads cells the cursor
+// just probed. Nothing writes the map while one ray runs — the ray's only
+// writes are the session's own per-cell table — so a cell's answer cannot
+// change between two of its reads, and replacing the second read with the
+// first answer leaves the walk, its touches and its step charge exactly as
+// they were [04 R-PATH-01 §5][04 R-PATH-01 §15].
+//
+// It is direct-mapped on the low four bits of each coordinate, so any two
+// cells of one 16x16 window keep their own slots; a slot holds one cell, and
+// a different cell in it is read again rather than answered. The memo lives
+// for one ray and is never saved.
+type rayMemo struct {
+	cells [rayMemoSlots]Cell
+	// vals holds the answer with rayMemoHeld set; zero is an empty slot.
+	vals [rayMemoSlots]uint16
+	read func(Cell) uint8
+}
+
+const (
+	rayMemoSlots        = 256
+	rayMemoHeld  uint16 = 0x100
+)
+
+func (m *rayMemo) passable(c Cell) uint8 {
+	i := int(c.X&15) | int(c.Z&15)<<4
+	if v := m.vals[i]; v != 0 && m.cells[i] == c {
+		return uint8(v)
+	}
+	v := m.read(c)
+	m.cells[i], m.vals[i] = c, uint16(v)|rayMemoHeld
+	return v
+}
+
 func onRayLeg(hit, candidate, target Cell) bool {
 	dx, dz := target.X-hit.X, target.Z-hit.Z
 	cx, cz := candidate.X-hit.X, candidate.Z-hit.Z
@@ -463,12 +499,16 @@ func (s *Session) init() {
 	startH := s.cfg.Goal.H(s.cfg.Start)
 	startScaled := ScaledHeuristic(startH, s.scale)
 	if s.haveNearest {
-		r := walkRay(s.cfg.Start, s.nearest, s.passValue, s.cfg.Goal, s.scale, func(c Cell, d uint8, _ bool) bool {
-			e := s.entries.get(c)
+		// The ray reads the world through its memo (rayMemo): a cell it has
+		// already asked about answers what it answered.
+		memo := rayMemo{read: s.passValue}
+		r := walkRay(s.cfg.Start, s.nearest, memo.passable, s.cfg.Goal, s.scale, func(c Cell, d uint8, _ bool) bool {
+			sl := s.entries.slotOf(c)
+			e := s.entries.load(sl, c)
 			goal := e.status&4 != 0
 			e.status |= 8
 			e.dir = d
-			s.touch(c, e)
+			s.entries.store(sl, c, e)
 			return goal
 		})
 		s.setupSteps = r.steps
