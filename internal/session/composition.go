@@ -1765,8 +1765,16 @@ func (s *Session) bindExistingOrderQueue(u *units.Unit) {
 		return
 	}
 	if q := orders.QueueOfUnit(u); q != nil {
-		q.SetBinding(s.Build.OrderBinding)
-		s.registerOwnedOrderRows(q)
+		// The sweep reaches here for every queued unit on every tick, and the
+		// queue nearly always holds this binding already: installing it again
+		// writes the value the word holds, so the write is skipped.
+		if q.Binding() != s.Build.OrderBinding {
+			q.SetBinding(s.Build.OrderBinding)
+		}
+		// registerOwnedOrderRows with its receiver and queue tests, which
+		// both hold here.
+		s.Build.RegisterOrderHandlers(q)
+		s.Movement.RegisterOrderHandlers(q)
 	}
 }
 

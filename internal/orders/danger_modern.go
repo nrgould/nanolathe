@@ -748,20 +748,32 @@ func (*ModernRules) GuardTarget(u *units.Unit, n *Node) (pool.Handle, bool) {
 	return 0, true
 }
 
+// reconsiderAutomaticTarget gives a fire-at-will unit's automatic head record a
+// new target when combat now prefers one. The danger step calls it for every
+// queued unit on every tick, so the unit's own refusals are tested here, small
+// enough to inline; the head's are reconsiderAutomaticHead.
 func (q *Queue) reconsiderAutomaticTarget(u *units.Unit, tick uint32) {
 	if u.Stunned || u.Flags>>stanceFireShift&stanceFieldMask != 2 || len(q.primary) == 0 {
 		return
 	}
+	q.reconsiderAutomaticHead(u, tick)
+}
+
+// reconsiderAutomaticHead is reconsiderAutomaticTarget for a unit that fires
+// at will and has a head record. Every refusal below is a read with no write,
+// so their order is free: the record's own words come before the descriptor's
+// name, and a throttled automatic attack is refused without reading it.
+func (q *Queue) reconsiderAutomaticHead(u *units.Unit, tick uint32) {
 	n := q.primary[0]
 	if n == nil || n == q.danger.response {
 		return
 	}
-	name := DescriptorFor(n.ID).Name
-	if name != "Guard_NoMove" && (!n.automaticAttack || name != "Attack_Chase" && name != "Attack_NoMove") {
-		return
-	}
 	// Admission still belongs to the handler; do not skip it or an accepted air pass.
 	if n.Phase == 0 || n.nextAutomaticTargetTick != 0 && int32(tick-n.nextAutomaticTargetTick) < 0 {
+		return
+	}
+	name := DescriptorFor(n.ID).Name
+	if name != "Guard_NoMove" && (!n.automaticAttack || name != "Attack_Chase" && name != "Attack_NoMove") {
 		return
 	}
 	n.nextAutomaticTargetTick = tick + dangerDecisionTicks

@@ -210,7 +210,8 @@ func (s *Session) phaseCadenceFlip(tick uint32) {
 	s.recordPhase("phase12-cadence", tick)
 }
 
-// stepUnitPhase is phase 2 of the authoritative tick [01 §4.4].
+// finalizePhase2Death is step 10 of the per-unit visit, the slot-end death
+// finalizer [01 §4.4][04 R-MOV-03 §1].
 func (s *Session) finalizePhase2Death(h pool.Handle, tick uint32) {
 	if s == nil || s.Units == nil || !s.Units.NeedsDeathFinalization(h) {
 		return
@@ -420,11 +421,20 @@ func (s *Session) stepWaterDamage(u *units.Unit, tick uint32) {
 // cue, no order to advance and no state to leave — the act simply stops firing.
 //
 // It draws no random number [05 R-WORK-01 §3, "repair's randomness"].
+//
+// Almost no definition authors `healtime`, so the act refuses almost every
+// unit on its first gate. That gate is tested here, small enough to inline
+// into the sweep; the remaining gates and the work are healTimeSelfRepair.
 func (s *Session) stepHealTimeSelfRepair(u *units.Unit, tick uint32) {
-	if s == nil || u == nil || u.Def == nil || s.Build == nil {
+	if u == nil || u.Def == nil || u.Def.HealTime == 0 {
 		return
 	}
-	if u.Def.HealTime == 0 {
+	s.healTimeSelfRepair(u, tick)
+}
+
+// healTimeSelfRepair is stepHealTimeSelfRepair past its `healtime` gate.
+func (s *Session) healTimeSelfRepair(u *units.Unit, tick uint32) {
+	if s == nil || s.Build == nil {
 		return
 	}
 	// The unsigned compare, which is also what keeps a unit the water packet
@@ -444,8 +454,22 @@ func (s *Session) stepHealTimeSelfRepair(u *units.Unit, tick uint32) {
 // phase-2 sweep, where every positive-windgenerator definition starts these
 // deferred callbacks before weapons and the visit's one normal COB drain
 // [04 R-MOV-03 §1][05 R-PROD-01 §3][04 R-CB-01 §5].
+//
+// Changed holds for the one tick after a redraw, so on every other tick the
+// act refuses every unit on its first gate. That gate is tested here, small
+// enough to inline into the sweep; the per-unit gates and the callbacks are
+// startWindGeneratorCallbacks.
 func (s *Session) stepWindGeneratorCallbacks(u *units.Unit) {
-	if s == nil || s.Wind == nil || !s.Wind.Changed || u == nil || u.Def == nil || !(u.Def.WindGenerator > 0) {
+	if s == nil || s.Wind == nil || !s.Wind.Changed {
+		return
+	}
+	s.startWindGeneratorCallbacks(u)
+}
+
+// startWindGeneratorCallbacks is stepWindGeneratorCallbacks on a tick whose
+// wind has just changed.
+func (s *Session) startWindGeneratorCallbacks(u *units.Unit) {
+	if u == nil || u.Def == nil || !(u.Def.WindGenerator > 0) {
 		return
 	}
 	// Production binding retains its callback bridge on the unit before the
@@ -457,6 +481,7 @@ func (s *Session) stepWindGeneratorCallbacks(u *units.Unit) {
 	}
 }
 
+// stepUnitPhase is phase 2 of the authoritative tick [01 §4.4].
 func (s *Session) stepUnitPhase(tick uint32) {
 	// Begin movement's per-tick occupancy transaction for the phase-2 unit sweep.
 	if s.Movement != nil {
@@ -709,7 +734,11 @@ func (s *Session) stepUnitPhase(tick uint32) {
 			}
 			// Slot-end death, cleanup, corpse, occupancy, target invalidation
 			// [01 §4.4][04 §2.4]. This is the only gameplay finalizer in battle.
-			s.finalizePhase2Death(h, tick)
+			// The finalizer's own first test, inlined here, refuses every
+			// unit that is not latched Dying without a call.
+			if s.Units.NeedsDeathFinalization(h) {
+				s.finalizePhase2Death(h, tick)
+			}
 		})
 	}
 	if s.Movement != nil {
