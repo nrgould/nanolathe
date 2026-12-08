@@ -489,3 +489,135 @@ func TestArriveAdoptsAMoveThatWaited(t *testing.T) {
 		t.Fatalf("its place is %v and its goal cell %d, not the goal it was given", row.place, world.WorldToCell(second.GoalX))
 	}
 }
+
+// The sealed question backs off (docs/DESIGN_MOVEMENT_PATH.md "Modern
+// arrival places"): a unit standing far from a goal the ground does not close
+// off asks first after Sealed ticks stood, then after waits that double from
+// arriveCheckEvery to SealedMaxWait; moving on starts the wait again at
+// arriveCheckEvery, and a cap of zero keeps the fixed arriveCheckEvery.
+func TestArriveSealedQuestionBacksOff(t *testing.T) {
+	// probes runs the gap fixture and returns the ticks the sealed question
+	// was asked: the far branch is the only writer of nextCheck here, and
+	// it writes it at each question. moveAt,
+	// when positive, moves the unit on by more than arriveStood at that tick.
+	probes := func(t *testing.T, pilot ArrivePilot, last, moveAt uint32) ([]uint32, *arriveRow) {
+		t.Helper()
+		sys, w, hs, _ := arriveFixture(t, pilot, [][2]int32{{2, 10}})
+		for z := int32(0); z < sys.Terrain.CellH; z++ {
+			if z != 3 {
+				sys.Terrain.PlotAt(10, z).SetFeature(world.PlotFeatureVoid)
+			}
+		}
+		ns := arriveOrder(w, hs, 16, 10, 5)
+		sys.BeginTick(5)
+		ns[0].Phase = 1
+		u := w.Unit(hs[0])
+		row := pilot.state(sys).row(hs[0])
+		var at []uint32
+		for tick := uint32(6); tick <= last; tick++ {
+			if tick == moveAt {
+				u.X += (arriveStood + 8) << 16
+			}
+			before := row.nextCheck
+			v := &Visit{Unit: u, Coll: handleRow(sys.Collisions, hs[0]), Profile: sys.ProfileFor(hs[0]), Head: ns[0], Tick: tick}
+			pilot.Visit(sys, v)
+			if row.nextCheck != before {
+				at = append(at, tick)
+			}
+			if tick == moveAt && (row.sealedWait != 0 || row.sealedNext != 0) {
+				t.Fatalf("moving on kept a wait of %d to tick %d", row.sealedWait, row.sealedNext)
+			}
+		}
+		if world.WorldToCell(ns[0].GoalX) != 16 {
+			t.Fatalf("settled short of a goal with a way in: goal x cell %d", world.WorldToCell(ns[0].GoalX))
+		}
+		return at, row
+	}
+	waits := func(at []uint32) []uint32 {
+		var d []uint32
+		for i := 1; i < len(at); i++ {
+			d = append(d, at[i]-at[i-1])
+		}
+		return d
+	}
+	equal := func(a, b []uint32) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return true
+	}
+	backoff := ArrivePilot{Places: true, Exchange: true, Sealed: 150, SealedMaxWait: 256}
+
+	t.Run("doubles to the cap", func(t *testing.T) {
+		at, row := probes(t, backoff, 1000, 0)
+		if len(at) == 0 || at[0] != 6+150 {
+			t.Fatalf("first question at %v, want tick %d", at, 6+150)
+		}
+		want := []uint32{8, 16, 32, 64, 128, 256, 256}
+		if got := waits(at); !equal(got, want) {
+			t.Fatalf("waits %v, want %v", got, want)
+		}
+		if row.sealedWait != 256 {
+			t.Fatalf("held wait %d, want 256", row.sealedWait)
+		}
+	})
+	t.Run("moving on starts again", func(t *testing.T) {
+		// Waits 8..128 put the sixth question at 6+150+248 = 404; the unit
+		// moves on at 450 and stands from there.
+		at, _ := probes(t, backoff, 450+150+8+16, 450)
+		want := []uint32{156, 164, 180, 212, 276, 404, 600, 608, 624}
+		if !equal(at, want) {
+			t.Fatalf("questions at %v, want %v", at, want)
+		}
+	})
+	t.Run("cap zero keeps the fixed check", func(t *testing.T) {
+		at, _ := probes(t, ArrivePilot{Places: true, Exchange: true, Sealed: 150}, 400, 0)
+		if at[0] != 156 {
+			t.Fatalf("first question at %d", at[0])
+		}
+		for i, d := range waits(at) {
+			if d != arriveCheckEvery {
+				t.Fatalf("wait %d is %d, want %d", i, d, arriveCheckEvery)
+			}
+		}
+		if len(at) != (400-156)/arriveCheckEvery+1 {
+			t.Fatalf("%d questions", len(at))
+		}
+	})
+}
+
+// A goal already sealed when the unit stops is settled at the tick it was
+// without the back-off.
+func TestArriveSealedBackoffSettlesASealedGoalAsBefore(t *testing.T) {
+	settleTick := func(pilot ArrivePilot) uint32 {
+		sys, w, hs, _ := arriveFixture(t, pilot, [][2]int32{{2, 10}})
+		for z := int32(0); z < sys.Terrain.CellH; z++ {
+			sys.Terrain.PlotAt(10, z).SetFeature(world.PlotFeatureVoid)
+		}
+		ns := arriveOrder(w, hs, 16, 10, 5)
+		sys.BeginTick(5)
+		ns[0].Phase = 1
+		u := w.Unit(hs[0])
+		for tick := uint32(6); tick <= 400; tick++ {
+			v := &Visit{Unit: u, Coll: handleRow(sys.Collisions, hs[0]), Profile: sys.ProfileFor(hs[0]), Head: ns[0], Tick: tick}
+			pilot.Visit(sys, v)
+			if world.WorldToCell(ns[0].GoalX) == 2 {
+				if r := pilot.state(sys).row(hs[0]); r.sealedWait != 0 {
+					t.Fatalf("settling kept a wait of %d", r.sealedWait)
+				}
+				return tick
+			}
+		}
+		return 0
+	}
+	before := settleTick(ArrivePilot{Places: true, Exchange: true, Sealed: 150})
+	after := settleTick(ArrivePilot{Places: true, Exchange: true, Sealed: 150, SealedMaxWait: 256})
+	if before == 0 || after != before {
+		t.Fatalf("settled at %d with the back-off, %d without", after, before)
+	}
+}

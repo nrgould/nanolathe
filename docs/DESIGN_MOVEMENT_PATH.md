@@ -4999,6 +4999,60 @@ seal out of its free place settles outside them without sharing a cell, a
 hostile unit among them changes nothing, and Strict 3.1 keeps the retry) and
 `TestModernHeldGoalIsGivenTheNearestFreePlace`.
 
+##### Sealed-question back-off
+
+**Nanolathe Modern policy (user-authorized 2026-12-08).** A unit standing far
+from its place asks less and less often whether the ground seals its goal off.
+
+**Strict 3.1 behavior.** Strict 3.1 and Community 3.9 have no pilots, so no
+unit asks the question; nothing changes there.
+
+**Why.** Under *settling short of a sealed goal* a unit that has stood 150
+ticks asks the goal-sealed probe every eight ticks for as long as it stands.
+In a jam whose goal is not sealed the answer stays "not sealed", and in a
+recorded three-player match those repeated questions were 8.4% of the tick.
+
+**Modern behavior.** The first question is asked at 150 ticks stood, as
+before. Each time the answer is "not sealed", the unit's wait before its
+next question doubles: 8, 16, 32, 64, 128, then 256 ticks, held at 256. The
+wait returns to 8, and the next question to 150 ticks stood, when the unit
+moves more than 48 world units from where it stood, when its order is given
+another place, and when its row is reset. The unit's wait and its next
+question tick live in its arrival row. The near check of *exchange* and
+*settling at the edge* keeps its eight-tick cadence. The cap is
+`ArrivePilot.SealedMaxWait` (Modern 256); the pathfinding laboratory's rule
+sets may answer another, and zero keeps the fixed eight ticks.
+
+**Cost to the player.** A unit that has stood a long time and whose goal is
+sealed off later, for example when a building finishes across the only way
+in, settles where it stands up to 256 ticks later than before. A goal already
+sealed when the unit stops is settled at the same tick as before.
+
+**Measured.** Neither displayless benchmark scene asks the question: a
+counted build found no sealed question in 1,800 ticks of either the
+5,000-unit or the 4,000-unit scene, before or after the change, so both keep
+their fingerprints and their tick time (6kw scene, three alternating pairs at
+GOMAXPROCS 16: mean 15.26, 14.40, 17.57 ms before against 14.36, 14.39,
+14.44 ms after, within the host's noise). The saving is in ground-heavy play
+where units stand in jams; it has not been measured on a scene that exercises
+it.
+
+**Boundaries.** Only the far branch's sealed question backs off. The six
+changes an order may make, the 150-tick stand and the 48-unit stand radius
+are unchanged.
+
+**Determinism and fingerprints.** The wait is integer tick arithmetic on the
+unit's own row; no map is iterated and neither random stream is drawn.
+Modern fingerprints move only where a standing unit's question is skipped; no
+fingerprint lock moved.
+
+**Verification.** `movement.TestArriveSealedQuestionBacksOff` (questions at
+150 ticks stood, then after waits of 8, 16, 32, 64, 128, 256, 256; moving on
+starts again at 150 ticks stood and 8; a cap of zero keeps the fixed eight)
+and `TestArriveSealedBackoffSettlesASealedGoalAsBefore`;
+`TestModernTrafficAnswer` pins the Modern cap and `TestStrictHasNoSealedBackoff`
+the Strict and unbound answers.
+
 #### Modern routes through friends
 
 **Nanolathe Modern policy.** A unit whose searches have found nothing for

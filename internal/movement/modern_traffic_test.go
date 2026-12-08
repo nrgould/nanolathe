@@ -27,7 +27,7 @@ func TestModernTrafficAnswer(t *testing.T) {
 		Through: 2, ThroughAfter: 150,
 		Pilot: Pilots{
 			ClaimsPilot{Rank: true, Per: 4, Oncoming: 24},
-			ArrivePilot{Places: true, Exchange: true, Stuck: 20, StuckParked: true, Sealed: 150},
+			ArrivePilot{Places: true, Exchange: true, Stuck: 20, StuckParked: true, Sealed: 150, SealedMaxWait: 256},
 		},
 	}
 	if got := (&ModernRules{}).Traffic(nil); got != want {
@@ -314,5 +314,27 @@ func TestModernTrafficKeepsItsStateOnTheSystem(t *testing.T) {
 				t.Fatalf("battle %d at tick %d stands at %+v, alone at %+v", i, tick+1, together[tick], alone[tick])
 			}
 		}
+	}
+}
+
+// Strict 3.1, Community 3.9 and an unbound System have no arrival pilot, so
+// no sealed question and no back-off ("Modern arrival places", sealed-question
+// back-off): their answer is the zero value, asked without allocating or
+// drawing from either random stream.
+func TestStrictHasNoSealedBackoff(t *testing.T) {
+	rng.SeedGlobal(1, 1)
+	sim, crt := *rng.Global.Sim, *rng.Global.Crt
+	for _, r := range []Rules{nil, StrictRules{}, CommunityRules{}} {
+		s := &System{Rules: r}
+		var sink Traffic
+		if allocs := testing.AllocsPerRun(200, func() { sink = s.rules().Traffic(s) }); allocs != 0 {
+			t.Fatalf("%T: the answer allocated %v times", r, allocs)
+		}
+		if sink.Pilot != nil || sink != (Traffic{}) {
+			t.Fatalf("%T answers %+v, want no traffic", r, sink)
+		}
+	}
+	if *rng.Global.Sim != sim || *rng.Global.Crt != crt {
+		t.Fatal("asking drew from a random stream")
 	}
 }

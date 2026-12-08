@@ -65,6 +65,13 @@ type ArrivePilot struct {
 	// finish under Modern unreachable moves; the ones the first keep from
 	// that ground finish here, behind them.
 	Sealed uint32
+	// SealedMaxWait, when above arriveCheckEvery, backs the sealed question
+	// off: each time the ground is found not to close the goal off, the
+	// unit's wait before it asks again doubles, from arriveCheckEvery up to
+	// this many ticks. The wait returns to arriveCheckEvery when the unit
+	// moves on, when its order is given another place, and when its row is
+	// reset. Zero keeps a fixed arriveCheckEvery.
+	SealedMaxWait uint32
 }
 
 const (
@@ -116,6 +123,11 @@ type arriveRow struct {
 	stoodX, stoodZ int32
 	stoodAt        uint32
 	stood          bool
+	// sealedNext is the first tick the unit may ask the sealed question
+	// again, and sealedWait the wait after its next question should the
+	// ground not close its goal off, 0 being arriveCheckEvery. Both stay 0
+	// unless SealedMaxWait backs the question off.
+	sealedNext, sealedWait uint32
 }
 
 type arriveFresh struct {
@@ -402,7 +414,7 @@ func (ArrivePilot) adopt(s *System, st *arriveState, h pool.Handle, n *orders.No
 	row.place = Cell{X: goalCellForWorld(n.GoalX, row.fx), Z: goalCellForWorld(n.GoalZ, row.fz)}
 	row.nextCheck, row.exchanges = 0, 0
 	row.bestD, row.bestAt = -1, 0
-	row.stood = false
+	row.stood, row.sealedNext, row.sealedWait = false, 0, 0
 	st.reserve(s, h, row.place.X, row.place.Z, row.fx, row.fz)
 	if st.ownersOn {
 		st.forgetOwners(s, row.place.X, row.place.Z, row.fx, row.fz)
@@ -705,16 +717,25 @@ func (p ArrivePilot) Visit(s *System, v *Visit) {
 		sx, sz := int64(x-row.stoodX), int64(z-row.stoodZ)
 		if !row.stood || sx*sx+sz*sz > arriveStood*arriveStood {
 			row.stoodX, row.stoodZ, row.stoodAt, row.stood = x, z, v.Tick, true
+			row.sealedNext, row.sealedWait = 0, 0
 		}
 	}
 	if v.Tick < row.nextCheck {
 		return
 	}
 	if d > near*near {
-		if p.Sealed > 0 && v.Tick-row.stoodAt >= p.Sealed && v.Coll != nil && row.exchanges < arriveMaxExchanges {
+		if p.Sealed > 0 && v.Tick-row.stoodAt >= p.Sealed && v.Coll != nil && row.exchanges < arriveMaxExchanges && v.Tick >= row.sealedNext {
 			row.nextCheck = v.Tick + arriveCheckEvery
 			if p.sealedOff(s, u, v.Head) {
 				p.settle(s, st, u, v.Head, row, v.Coll.CachedAnchor.X, v.Coll.CachedAnchor.Z, v.Tick)
+			} else if p.SealedMaxWait > arriveCheckEvery {
+				// Not sealed: the unit asks again after this wait, and the
+				// wait doubles up to the cap (docs/DESIGN_MOVEMENT_PATH.md
+				// "Modern arrival places", sealed-question back-off). The
+				// near check keeps its own arriveCheckEvery.
+				wait := max(row.sealedWait, arriveCheckEvery)
+				row.sealedNext = v.Tick + wait
+				row.sealedWait = min(2*wait, p.SealedMaxWait)
 			}
 		}
 		return
@@ -752,6 +773,7 @@ func (p ArrivePilot) settle(s *System, st *arriveState, u *units.Unit, n *orders
 	row.x, row.z, row.place = n.GoalX, n.GoalZ, Cell{X: bx, Z: bz}
 	row.exchanges++
 	row.bestD, row.bestAt = -1, tick
+	row.sealedNext, row.sealedWait = 0, 0
 	st.reserve(s, u.Handle, bx, bz, row.fx, row.fz)
 }
 

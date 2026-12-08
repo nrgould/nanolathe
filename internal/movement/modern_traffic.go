@@ -35,6 +35,11 @@ const (
 	// settles there ("Modern arrival places").
 	modernSettleAfter = 20
 	modernSealedAfter = 150
+	// modernSealedMaxWait is the longest wait, in ticks, between one unit's
+	// questions whether the ground closes its goal off, the wait doubling
+	// from the near check's 8 each time it does not ("Modern arrival
+	// places").
+	modernSealedMaxWait = 256
 )
 
 // modernTraffic is Modern's answer, built once: the pilots are values
@@ -62,7 +67,7 @@ var modernTraffic = Traffic{
 	// "Modern route claims" and "Modern arrival places".
 	Pilot: Pilots{
 		ClaimsPilot{Rank: true, Per: modernClaimAlong, Oncoming: modernClaimAgainst},
-		ArrivePilot{Places: true, Exchange: true, Stuck: modernSettleAfter, StuckParked: true, Sealed: modernSealedAfter},
+		ArrivePilot{Places: true, Exchange: true, Stuck: modernSettleAfter, StuckParked: true, Sealed: modernSealedAfter, SealedMaxWait: modernSealedMaxWait},
 	},
 }
 
