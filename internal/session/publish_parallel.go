@@ -358,11 +358,19 @@ func (s *Session) buildStripChunks() {
 	}
 }
 
-// finishStripChannel builds the chunks no worker has claimed and installs the
-// channel on the frame. Workers may still be writing chunks they claimed; the
-// unit channel's join, which precedes the commit, waits for them.
+// finishStripChannel installs the channel on the frame. While a unit channel
+// is pending, the calling goroutine leaves the unclaimed chunks to its join
+// (finishUnitChannel), which builds them after the unit chunks and waits for
+// the workers before the commit. The calling goroutine reaches this point
+// long before the workers finish their unit chunks; building the strips here
+// put most of their views on it while its own serial part of the frame
+// waited and the workers, done with their units, sat idle. Without a unit
+// channel it builds them here. Nothing reads the frame's strips before the
+// commit.
 func (s *Session) finishStripChannel(published *frame.Frame) {
-	s.buildStripChunks()
+	if !s.unitChannel.pending {
+		s.buildStripChunks()
+	}
 	published.Strips = s.stripChannel.views
 }
 
