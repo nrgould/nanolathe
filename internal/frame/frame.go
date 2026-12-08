@@ -1407,8 +1407,8 @@ func reserve[T any](s []T, n int) []T {
 // including nested routes, piece transforms, effect/cue durations, result
 // lists, visibility words, and fog channels.
 //
-// Unit, feature and radar contact element bodies are retained beneath the
-// truncated length rather than zeroed (their nested slices are still
+// Unit, feature, radar contact and order view element bodies are retained
+// beneath the truncated length rather than zeroed (their nested slices are still
 // truncated to length zero): their writers assign every element they publish
 // in full and reslice its nested storage, and the feature writer
 // keeps a per-slot record of what it built so it can leave unchanged elements
@@ -1538,11 +1538,16 @@ func (f *Frame) RestoreFog(source, version uint64) bool {
 	return true
 }
 
+// resetOrders truncates each order view's route and leaves the rest of the
+// body in place. Its one writer, the publication's order snapshot, assigns
+// every field of each view it publishes and appends the route from length
+// zero (internal/session frame_reuse.go), so zeroing the body and the route
+// points here was a second full write of every order in the slot, every tick.
+// The retained values are descriptor names, catalog keys and route points:
+// immutable data or the frame's own storage, as for the unit bodies.
 func resetOrders(s []OrderView) {
 	for i := range s {
-		route := s[i].Route
-		clear(route)
-		s[i] = OrderView{Route: route[:0]}
+		s[i].Route = s[i].Route[:0]
 	}
 }
 

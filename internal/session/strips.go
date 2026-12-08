@@ -1551,47 +1551,56 @@ func writeStripViews(objs []stripObject, strip int, tick uint32, out []frame.Str
 		if entry == "" && fill == 0 {
 			continue
 		}
-		views := out[n : n+len(o.particles)]
-		n += len(o.particles)
-		for i := range o.particles {
-			p := &o.particles[i]
-			view := &views[i]
-			*view = frame.StripView{
-				NanoOwnerColor:      o.nanoOwnerColor,
-				NanoOwnerColorKnown: o.nanoOwnerColorKnown,
-				NanoInfected:        o.nanoInfected,
-				ColorSequence:       p.colorSequence,
-				ColorSample:         p.colorSample,
-				Strip:               int8(strip),
-				Family:              family,
-				Bank:                bank,
-				Entry:               entry,
-				Frame:               p.frame,
-				X:                   p.x,
-				Y:                   p.y,
-				Z:                   p.z,
+		ps := o.particles
+		views := out[n : n+len(ps)]
+		n += len(ps)
+		// The container's own fields are the same for each of its views, so
+		// they are read once here rather than once per view.
+		ownerColor, ownerKnown, infected := o.nanoOwnerColor, o.nanoOwnerColorKnown, o.nanoInfected
+		fills := entry == ""
+		for i := range ps {
+			p := &ps[i]
+			// The sprinkle and nanolathe families carry their own ramp byte
+			// as they age [R-STRIP-01 §1 strips 2/7][R-FX-01 §3][03 §5.5];
+			// the family default stands in only for a sub-record that
+			// carries none. A blitting family publishes no fill.
+			f := uint8(0)
+			if fills {
+				f = fill
+				if p.color != 0 {
+					f = p.color
+				}
 			}
 			// Ticks left before expireParticles removes this sub-record.
 			// Presentation metadata only; no phase reads it back [I6]. A
 			// zero expiry is the sweep's own "no deadline" (it guards on
 			// `p.expiry != 0`), so it publishes ABSENCE rather than a zero
 			// that would read as expiring this tick.
-			if p.expiry != 0 {
-				view.HasRemaining = true
-				if p.expiry > tick {
-					view.Remaining = p.expiry - tick
-				}
+			remaining := uint32(0)
+			if p.expiry > tick {
+				remaining = p.expiry - tick
 			}
-			if entry == "" {
-				// The sprinkle and nanolathe families carry their own ramp
-				// byte as they age [R-STRIP-01 §1 strips 2/7][R-FX-01
-				// §3][03 §5.5]; the family default stands in only for a
-				// sub-record that carries none.
-				view.Fill = fill
-				if p.color != 0 {
-					view.Fill = p.color
-				}
-			}
+			// Every field is stored in place, in the view's field order, over
+			// the slot's retained value. Assigning a whole composite value
+			// instead builds it in a temporary, then copies it (through the
+			// write barrier's bulk move while the collector marks), which
+			// cost twice these stores. TestWriteStripViewsWritesEveryField
+			// holds this list to the struct.
+			view := &views[i]
+			view.NanoOwnerColor = ownerColor
+			view.NanoOwnerColorKnown = ownerKnown
+			view.NanoInfected = infected
+			view.Strip = int8(strip)
+			view.Family = family
+			view.Fill = f
+			view.ColorSample = p.colorSample
+			view.HasRemaining = p.expiry != 0
+			view.Bank = bank
+			view.Entry = entry
+			view.Frame = p.frame
+			view.ColorSequence = p.colorSequence
+			view.Remaining = remaining
+			view.X, view.Y, view.Z = p.x, p.y, p.z
 		}
 	}
 	return n

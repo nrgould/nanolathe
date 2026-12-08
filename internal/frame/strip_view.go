@@ -52,6 +52,10 @@ const (
 // 0..9, objects in insertion order within a strip, sub-records in vector order
 // within an object [03 §1][03 R-FX-02 §1][I1].
 type StripView struct {
+	// The one-byte fields come first and the eight-byte ones last, so the
+	// record packs into 80 bytes: publication writes one per live sub-record
+	// every tick, tens of thousands in a late battle.
+
 	// NanoOwnerColor is the builder's lobby colour captured at emission.
 	// Presentation metadata for Community stream colours (GPU design §37.1).
 	NanoOwnerColor      uint8
@@ -63,6 +67,21 @@ type StripView struct {
 	Strip int8
 	// Family selects the per-family draw [03 R-FX-01 §3].
 	Family StripFamily
+	// Fill is the raw palette index of a filling family's two-by-two
+	// rectangle — the sprinkle pair 0x61/0x67, or the nano ramp 0xa1..0xa7.
+	// The byte is written raw: this family's colour is NOT passed through the
+	// logical-to-physical remap [03 R-FX-01 §3]. Zero means the record blits
+	// instead, since zero is none of the authored fill colours.
+	Fill uint8
+	// ColorSample and ColorSequence are the optional team-colour operands:
+	// immutable presentation metadata. They do not replace the stock aging
+	// byte or consume random draws.
+	ColorSample uint8
+	// HasRemaining reports whether this sub-record has a deadline at all. A
+	// particle with no expiry is IMMORTAL to the sweep, not expiring now, and
+	// the two cannot share a zero: read as expiring, an immortal flame would
+	// sit for ever at the bottom of its fade (DESIGN_GPU_RENDERER §31.7).
+	HasRemaining bool
 	// Bank and Entry are the art identity, which is a PAIR: an entry name is
 	// meaningless without the bank that holds it. The strip families' entries
 	// come from the engine's own fixed effect-slot table, bound from `fx`
@@ -72,29 +91,15 @@ type StripView struct {
 	Entry string
 	// Frame is the sub-record's own animation cursor, the frame of Entry the
 	// draw blits [03 R-FX-02 §2][03 R-FX-02 §3].
-	Frame int32
-	// Fill is the raw palette index of a filling family's two-by-two
-	// rectangle — the sprinkle pair 0x61/0x67, or the nano ramp 0xa1..0xa7.
-	// The byte is written raw: this family's colour is NOT passed through the
-	// logical-to-physical remap [03 R-FX-01 §3]. Zero means the record blits
-	// instead, since zero is none of the authored fill colours.
-	Fill uint8
-	// Optional team-colour operands are immutable presentation metadata. They
-	// do not replace the stock aging byte or consume random draws.
+	Frame         int32
 	ColorSequence uint32
-	ColorSample   uint8
-	// X, Y and Z are the sub-record's own 16.16 world position. The draw
-	// projects them with the ordinary half-height shear [03 R-FX-01 §3].
-	X, Y, Z numeric.Fixed
-	// HasRemaining reports whether this sub-record has a deadline at all. A
-	// particle with no expiry is IMMORTAL to the sweep, not expiring now, and
-	// the two cannot share a zero: read as expiring, an immortal flame would
-	// sit for ever at the bottom of its fade (DESIGN_GPU_RENDERER §31.7).
-	HasRemaining bool
 	// Remaining is committed ticks left before this sub-record's own expiry,
 	// clamped at zero, and meaningful only when HasRemaining is set. It is presentation metadata: nothing about the retail
 	// draw reads it, and the classic executor ignores it. The Enhanced ground
 	// pass uses it to take a flame's light out with the flame rather than
 	// switching it off with the particle (DESIGN_GPU_RENDERER §31.7).
 	Remaining uint32
+	// X, Y and Z are the sub-record's own 16.16 world position. The draw
+	// projects them with the ordinary half-height shear [03 R-FX-01 §3].
+	X, Y, Z numeric.Fixed
 }
