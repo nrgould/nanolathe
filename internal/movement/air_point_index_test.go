@@ -28,6 +28,9 @@ func TestAirPointIndexExact(t *testing.T) {
 			if got, want := idx.rate(p[0], p[1], ts), airPointRate(p[0], p[1], ts); got != want {
 				t.Fatalf("point %v got %d want %d", p, got, want)
 			}
+			if got, want := idx.covered(p[0], p[1], ts), airPointRate(p[0], p[1], ts) != 0; got != want {
+				t.Fatalf("point %v covered %v want %v", p, got, want)
+			}
 		}
 		for j := 0; j < 16; j++ {
 			b := uint16(j * 4096)
@@ -45,6 +48,21 @@ func TestAirPointIndexExact(t *testing.T) {
 	check(threats)
 	check(threats[:1])
 	check(nil)
+	// No rate below zero: covered stops at the first circle with a rate, and
+	// circles without one cover nothing.
+	plain := append([]airThreat(nil), threats[6:]...)
+	for i := 0; i < len(plain); i += 3 {
+		plain[i].w = 0
+	}
+	check(plain)
+	if !idx.nonNegative || idx.grid == nil {
+		t.Fatalf("nonNegative %v, grid %v", idx.nonNegative, idx.grid != nil)
+	}
+	// Cells too far apart for a grid are looked up by hash.
+	check(append(plain, airThreat{x: airPointSafe - 1000, z: -airPointSafe + 1000, r: 300, w: 5}))
+	if idx.grid != nil {
+		t.Fatal("grid laid over a sparse rectangle")
+	}
 }
 func BenchmarkAirPointIndexRebuild(b *testing.B) {
 	r := rand.New(rand.NewSource(7))

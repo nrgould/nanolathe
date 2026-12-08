@@ -814,18 +814,20 @@ func airAvoid(p *airPilot, px, pz int64, desired uint16, dist, dx, dz int64, thr
 		for i := range threats {
 			t := &threats[i]
 			cx, cz := t.x-px, t.z-pz
-			if cx*cx+cz*cz <= t.r*t.r {
-				continue
-			}
-			ex, ez := t.x-dx, t.z-dz
-			if ex*ex+ez*ez <= t.r*t.r {
-				continue
-			}
+			// The heading tests reject nearly every circle, so they run
+			// before the two containment tests; all four only skip.
 			proj := (cx*vx + cz*vz) / 8192
 			if proj <= 0 || proj > dist+t.r {
 				continue
 			}
 			if abs64((cx*vz-cz*vx)/8192) >= t.r {
+				continue
+			}
+			if cx*cx+cz*cz <= t.r*t.r {
+				continue
+			}
+			ex, ez := t.x-dx, t.z-dz
+			if ex*ex+ez*ez <= t.r*t.r {
 				continue
 			}
 			if proj < nearest {
@@ -936,6 +938,8 @@ func (s *System) airPlanRun(u *units.Unit, p *airPilot, tx, tz int64, dx, exit i
 	}
 	h := u.Move.Heading
 	wings := s.airWingRuns(u, tx, tz)
+	index := s.airIndexFor(u, threats)
+	here := index.rate(px, pz, threats)
 	best, bestCost := -1, int64(0)
 	var bestX, bestZ int64
 	var bestRun uint16
@@ -956,7 +960,8 @@ func (s *System) airPlanRun(u *units.Unit, p *airPilot, tx, tz int64, dx, exit i
 		if !s.airOnMap(xx, xz, 96) {
 			continue
 		}
-		if c < airRunCandidates && airPointRate(xx, xz, threats) > 0 {
+		there := index.rate(xx, xz, threats)
+		if c < airRunCandidates && there > 0 {
 			continue // the second ring turns on this bearing in the clear
 		}
 		run := out + airHalfTurn // the run heads back at the target
@@ -969,7 +974,7 @@ func (s *System) airPlanRun(u *units.Unit, p *airPilot, tx, tz int64, dx, exit i
 		}
 		extra, expo := airTransit(px, pz, xx, xz, threats)
 		a1, aX := airArc(r, turn1), airArc(r, turnX)
-		expo += airTurnInCover * (a1*airPointRate(px, pz, threats) + aX*airPointRate(xx, xz, threats))
+		expo += airTurnInCover * (a1*here + aX*there)
 		path := d1 + extra + a1 + aX + d
 		cost := path / vw
 		ex, ez := airAlong(tx, tz, run, exit)
@@ -1099,7 +1104,7 @@ func (s *System) airReposition(u *units.Unit, n *orders.Node, p *airPilot, aim u
 	// where it is no more exposed than the planned turn point: a run must not
 	// start from inside cover the plan went round.
 	lined := airAngleAbs(aim, u.Move.Heading) < 0x0E00 && airAngleAbs(aim, p.run) < 0x1000 && dist >= room &&
-		airPointRate(px, pz, threats) <= airPointRate(p.entryX, p.entryZ, threats)
+		s.airRateAt(u, px, pz, threats) <= s.airRateAt(u, p.entryX, p.entryZ, threats)
 	if d <= max(r, 96) || lined {
 		return true
 	}
@@ -1261,7 +1266,7 @@ func (s *System) airPlannedCost(u *units.Unit, p *airPilot, tx, tz, dx, exit int
 	d1 := isqrt64((p.entryX-px)*(p.entryX-px) + (p.entryZ-pz)*(p.entryZ-pz))
 	extra, expo := airTransit(px, pz, p.entryX, p.entryZ, threats)
 	a1, aX := airArc(r, airAngleAbs(b1, u.Move.Heading)), airArc(r, airAngleAbs(p.run, b1))
-	expo += airTurnInCover * (a1*airPointRate(px, pz, threats) + aX*airPointRate(p.entryX, p.entryZ, threats))
+	expo += airTurnInCover * (a1*s.airRateAt(u, px, pz, threats) + aX*s.airRateAt(u, p.entryX, p.entryZ, threats))
 	run := isqrt64((p.entryX-tx)*(p.entryX-tx) + (p.entryZ-tz)*(p.entryZ-tz))
 	path := d1 + extra + a1 + aX + max(run, dx)
 	ex, ez := airAlong(tx, tz, p.run, exit)
