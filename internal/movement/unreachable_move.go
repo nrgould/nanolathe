@@ -1,8 +1,6 @@
 package movement
 
 import (
-	"slices"
-
 	"github.com/nanolathe-gg/nanolathe/internal/orders"
 	"github.com/nanolathe-gg/nanolathe/internal/path"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
@@ -187,29 +185,6 @@ type sealedKey struct {
 	owner        uint8
 }
 
-// sealedAsk is one question a goal-sealed probe asked the static view, with
-// the answer, and for a passable anchor the goal's heuristic there. The
-// answer is kept as passable or not, which is all the probe's walk reads of
-// it (path.ProbeGoalSealed).
-type sealedAsk struct {
-	h    int32
-	x, z uint16
-	open bool
-}
-
-// sealedTrace is a unit's last goal-sealed probe written down as the
-// questions it asked and the answers it got: whether the goal was satisfied
-// at the start, the goal's cells, and every anchor in the order the probe
-// first asked about it.
-type sealedTrace struct {
-	key       sealedKey
-	live      bool
-	satisfied bool
-	cells     []path.Cell
-	asks      []sealedAsk
-	probe     path.GoalSealedProbe
-}
-
 const (
 	// sealedTraceAsks is the most anchors one trace holds; a longer probe
 	// is not written down. sealedTraceBudget is the most all traces hold.
@@ -250,7 +225,9 @@ func (s *System) sealedProbe(h pool.Handle, key sealedKey, goal path.Goal) (prob
 	layer.beginProbe()
 	probe, s.unreachableGoals = path.ProbeGoalSealed(key.start, goal, true, path.Rect{Max: key.max}, func(c path.Cell) uint8 {
 		v, first := layer.staticPassableProbed(c.X, c.Z, key.footX, key.footZ, key.owner, key.learned)
-		if first && record {
+		// An anchor off the layer or off the mapping grid reads blocked
+		// whatever the map holds, so it is not written down.
+		if first && record && sealedAnchorOnLayer(layer, c.X, c.Z, key.footX, key.footZ) {
 			if len(tr.asks) == sealedTraceAsks {
 				record = false
 				return v
@@ -263,41 +240,13 @@ func (s *System) sealedProbe(h pool.Handle, key sealedKey, goal path.Goal) (prob
 		}
 		return v
 	}, s.unreachableGoals)
-	if record && s.sealedAsksLive+len(tr.asks) <= sealedTraceBudget {
+	if record && s.sealedAsksLive+len(tr.asks) <= sealedTraceBudget && tr.finish(key) {
 		tr.key, tr.probe, tr.live = key, probe, true
 		s.sealedAsksLive += len(tr.asks)
 	} else {
-		tr.asks = nil
+		tr.asks, tr.tiles, tr.blocks, tr.clear = nil, nil, nil, nil
 	}
 	return probe, false
-}
-
-// sealedTraceHolds reports whether the goal and the static view now give
-// tr's answers to tr's questions.
-func (s *System) sealedTraceHolds(tr *sealedTrace, goal path.Goal) bool {
-	k := &tr.key
-	if goal.StartSatisfied(k.start) != tr.satisfied {
-		return false
-	}
-	s.unreachableGoals = goal.Enumerate(s.unreachableGoals[:0])
-	if !slices.Equal(s.unreachableGoals, tr.cells) {
-		return false
-	}
-	// The walk asks about neighbouring anchors, whose footprints share cells,
-	// and nothing is written while the answers are compared: one footprint
-	// cell is read once for the whole comparison (cellMemo).
-	var cells cellMemo
-	for i := range tr.asks {
-		a := &tr.asks[i]
-		x, z := int32(a.x), int32(a.z)
-		if k.layer.staticOpen(x, z, k.footX, k.footZ, k.owner, k.learned, &cells) != a.open {
-			return false
-		}
-		if a.open && goal.H(path.Cell{X: x, Z: z}) != a.h {
-			return false
-		}
-	}
-	return true
 }
 
 // forgetSealedTrace drops h's trace, if any. It never grows the row.
