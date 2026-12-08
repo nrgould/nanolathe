@@ -211,3 +211,57 @@ func TestPacedDriverRejectsPrematureCompletionRetail(t *testing.T) {
 		t.Fatalf("premature completion consumed a grant or succeeded: %v / %v", advanced, err)
 	}
 }
+
+// A pump that has used one host step's time starts no further tick. A machine
+// whose ticks cost more than the room's interval therefore returns to its
+// host after the tick that crosses the budget, and runs every tick all the
+// same; a machine that keeps the pace still runs a whole catch-up burst.
+func TestPacedDriverPumpBudgetRetail(t *testing.T) {
+	const grants = 30
+	for _, c := range []struct {
+		name    string
+		cost    time.Duration // host time one tick takes
+		longest uint32        // most ticks one pump may run
+		burst   bool          // a pump must reach longest
+	}{
+		{"slow", 22 * time.Millisecond, 2, true},
+		{"fast", 3 * time.Millisecond, 5, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pair, d, client, now := newPacedRetailPair(t)
+			s := pair[0]
+			d.SetSpeed(20)
+			client.onAck = func() { *now = now.Add(c.cost) }
+			for tick := uint32(1); tick <= grants; tick++ {
+				d.reads <- localRead{grant: relay.LocalGrant{Tick: tick}}
+			}
+			most := uint32(0)
+			for pumps := 0; s.Clock.GlobalTick < grants; pumps++ {
+				if pumps > 40*grants {
+					t.Fatalf("stopped at tick %d", s.Clock.GlobalTick)
+				}
+				// The host's own part of a step; a stall once, so the fast
+				// machine owes a whole burst.
+				*now = now.Add(time.Millisecond)
+				if pumps == 3 {
+					*now = now.Add(time.Second)
+				}
+				before, started := s.Clock.GlobalTick, *now
+				if _, err := d.Pump(); err != nil {
+					t.Fatal(err)
+				}
+				ran := s.Clock.GlobalTick - before
+				most = max(most, ran)
+				if ran > c.longest || now.Sub(started) >= playoutPumpBudget+c.cost {
+					t.Fatalf("pump %d ran %d ticks in %v", pumps, ran, now.Sub(started))
+				}
+			}
+			if c.burst && most != c.longest {
+				t.Fatalf("longest pump ran %d ticks, want %d", most, c.longest)
+			}
+			if len(client.acks) != grants {
+				t.Fatalf("acknowledged %d ticks, want %d", len(client.acks), grants)
+			}
+		})
+	}
+}

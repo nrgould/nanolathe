@@ -147,10 +147,21 @@ func (d *LocalDriver) Pump() (bool, error) {
 		return false, err
 	}
 	advanced := false
-	for i := range d.playout.due(len(d.reads)) {
+	started := d.playout.now()
+	due := d.playout.due(len(d.reads))
+	for i := range due {
 		if i > 0 {
 			if stop, err := d.pacedStop(); stop {
 				return advanced, err
+			}
+			// A machine whose ticks cost more than the room's interval is
+			// owed the whole burst at every pump, and its host handles no
+			// input and draws no frame until the pump returns. A pump that
+			// has used a host step's time leaves the rest to the next one:
+			// the same ticks a second, in shorter pumps.
+			if d.playout.now().Sub(started) >= playoutPumpBudget {
+				d.playout.postpone(due - i)
+				break
 			}
 		}
 		ran, err := d.step()

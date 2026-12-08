@@ -17,6 +17,11 @@ const (
 	// faster (DESIGN_MULTIPLAYER §4.4).
 	playoutLateness   = 2 * playoutInterval
 	playoutBurstLimit = int(playoutLateness/playoutCatchupInterval) + 1 // at normal speed
+	// playoutPumpBudget is the host time after which one pump starts no
+	// further tick: one host step. A machine that keeps the room's pace runs
+	// its due ticks well inside it, a catch-up burst included; one that
+	// cannot returns to its host after the tick that crosses it.
+	playoutPumpBudget = playoutInterval
 	// playoutNormalSpeed is retail's speed 10 on its 1..20 scale [01 §4.3].
 	playoutNormalSpeed = 10
 )
@@ -91,4 +96,13 @@ func (p *playoutClock) due(depth int) int {
 		n++
 	}
 	return n
+}
+
+// postpone takes back k ticks that due reported and the pump left unrun at its
+// budget. Their grants are still buffered and their deadlines are owed again,
+// within the lateness the next call retains.
+func (p *playoutClock) postpone(k int) {
+	_, catchup := playoutIntervals(p.speed)
+	p.next = p.next.Add(-time.Duration(k) * catchup)
+	p.running = true
 }

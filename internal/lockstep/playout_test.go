@@ -173,6 +173,7 @@ type testClient struct {
 	commands [][]byte
 	acks     []clientAck
 	ackError error
+	onAck    func() // runs at each acknowledgement, after its record
 }
 
 func newTestClient() *testClient {
@@ -192,6 +193,9 @@ func (c *testClient) ReadGrant() (relay.LocalGrant, error) {
 }
 func (c *testClient) Acknowledge(tick uint32, hash [32]byte, ended, _ bool) error {
 	c.acks = append(c.acks, clientAck{tick, hash, ended})
+	if c.onAck != nil {
+		c.onAck()
+	}
 	return c.ackError
 }
 func (c *testClient) Close() error {

@@ -6181,7 +6181,11 @@ host steps; its background step pumps instead, at each grant's arrival
 (DESIGN_BROWSER_HOST §4 contract 10). Deadlines therefore keep their
 phase through lateness of up to two normal intervals and discard only
 lateness beyond that. One Pump runs every due tick, at most three, each
-through its own `StepGranted`. The normal interval equals the host step
+through its own `StepGranted`. A Pump that has already used one normal
+interval of host time starts no further tick and leaves the rest due at the
+next Pump, so a machine whose ticks cost more than the room's interval still
+returns to its host for input and a frame between ticks; it runs the same
+ticks in shorter Pumps. The normal interval equals the host step
 period; hosts updating below 20 Hz cannot sustain 30 ticks a second. No
 wall clock enters the session. Input submission is immediate, and commands
 take effect only on their sealed ticks. The driver records compact timing
