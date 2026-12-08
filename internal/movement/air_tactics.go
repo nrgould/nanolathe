@@ -457,7 +457,14 @@ func airPointExposure(x, z int64, threats []airThreat) int64 {
 	for i := range threats {
 		t := &threats[i]
 		dx, dz := t.x-x, t.z-z
-		d := isqrt64(dx*dx + dz*dz)
+		d2 := dx*dx + dz*dz
+		// The root is a whole-number floor, so for a radius above zero it
+		// reaches the radius exactly when the square does; the bound keeps the
+		// radius's square inside int64.
+		if t.r > 0 && t.r <= 1<<31 && d2 >= t.r*t.r {
+			continue
+		}
+		d := isqrt64(d2)
 		if d >= t.r {
 			continue
 		}
@@ -825,34 +832,11 @@ func airTargetHalf(t *units.Unit) int64 {
 // desired heading, plus a small margin, and repeats for the next circle.
 // Circles around the destination must be entered and are not avoided; one
 // the aircraft is already inside is left by the ordinary steering.
-func airAvoid(p *airPilot, px, pz int64, desired uint16, dist, dx, dz int64, threats []airThreat) uint16 {
+func airAvoid(p *airPilot, px, pz int64, desired uint16, dist, dx, dz int64, threats []airThreat, idx *airPointIndex) uint16 {
 	h := desired
 	for iter := 0; iter < 3; iter++ {
-		hit, nearest := -1, int64(1)<<62
 		vx, vz := airDir(h)
-		for i := range threats {
-			t := &threats[i]
-			cx, cz := t.x-px, t.z-pz
-			// The heading tests reject nearly every circle, so they run
-			// before the two containment tests; all four only skip.
-			proj := (cx*vx + cz*vz) / 8192
-			if proj <= 0 || proj > dist+t.r {
-				continue
-			}
-			if abs64((cx*vz-cz*vx)/8192) >= t.r {
-				continue
-			}
-			if cx*cx+cz*cz <= t.r*t.r {
-				continue
-			}
-			ex, ez := t.x-dx, t.z-dz
-			if ex*ex+ez*ez <= t.r*t.r {
-				continue
-			}
-			if proj < nearest {
-				hit, nearest = i, proj
-			}
-		}
+		hit := idx.avoidScan(px, pz, vx, vz, dist, dx, dz, threats)
 		if hit < 0 {
 			if iter == 0 && p != nil {
 				p.avoidSide = 0
@@ -1131,7 +1115,7 @@ func (s *System) airReposition(u *units.Unit, n *orders.Node, p *airPilot, aim u
 	if d <= max(r, 96) || lined {
 		return true
 	}
-	s.airSteer(u, n, airTurnAway(p, u, airAvoid(p, px, pz, airBearingWU(px, pz, p.entryX, p.entryZ), d, p.entryX, p.entryZ, threats), threats))
+	s.airSteer(u, n, airTurnAway(p, u, airAvoid(p, px, pz, airBearingWU(px, pz, p.entryX, p.entryZ), d, p.entryX, p.entryZ, threats, s.airIndexFor(u, threats)), threats))
 	return false
 }
 
@@ -1268,7 +1252,7 @@ func (s *System) legAirStrikeModern(u *units.Unit, n *orders.Node, tick uint32) 
 	}
 	if sol.dist > room+r {
 		px, pz := int64(u.X>>16), int64(u.Z>>16)
-		s.airSteer(u, n, airAvoid(p, px, pz, sol.aim, sol.dist, twx, twz, pic.list))
+		s.airSteer(u, n, airAvoid(p, px, pz, sol.aim, sol.dist, twx, twz, pic.list, s.airIndexFor(u, pic.list)))
 	} else {
 		s.airSteer(u, n, sol.aim)
 	}
@@ -1385,7 +1369,7 @@ func (s *System) legAirToGroundModern(u *units.Unit, n *orders.Node, tick uint32
 	}
 	switch {
 	case dist > room:
-		aim = airAvoid(p, px, pz, aim, dist, twx, twz, pic.list)
+		aim = airAvoid(p, px, pz, aim, dist, twx, twz, pic.list, s.airIndexFor(u, pic.list))
 	case dist <= rng*9/10 && airAngleAbs(aim, u.Move.Heading) < 0x2000:
 		// Inside firing range the pass is committed: hold the line at speed,
 		// as retail's run does once it reaches weapon range [04 R-AIR-01 §8],
@@ -1555,7 +1539,7 @@ func (s *System) legAirToGroundHoverModern(u *units.Unit, n *orders.Node, tick u
 	// marker about the target, so it faces the target as it settles.
 	ds := isqrt64((p.standX-px)*(p.standX-px) + (p.standZ-pz)*(p.standZ-pz))
 	if ds > 240 {
-		s.airSteer(u, n, airAvoid(p, px, pz, airBearingWU(px, pz, p.standX, p.standZ), ds, p.standX, p.standZ, pic.list))
+		s.airSteer(u, n, airAvoid(p, px, pz, airBearingWU(px, pz, p.standX, p.standZ), ds, p.standX, p.standZ, pic.list, s.airIndexFor(u, pic.list)))
 		p.standHeld = false
 	} else if !p.standHeld {
 		m := s.newFrozenTerrainPointMarker(u, n.Target, Vec3{X: numeric.Fixed(p.standX << 16), Y: ty, Z: numeric.Fixed(p.standZ << 16)})
