@@ -93,6 +93,9 @@ type unitChannel struct {
 	// abandoned.
 	stopped    atomic.Bool
 	queueCount int // the published order queues, once planned
+	// workers is how many goroutines this publication started beside the
+	// calling one; zero when it built every chunk inline.
+	workers int
 
 	wg sync.WaitGroup
 	// failure carries a worker's panic to the calling goroutine, which
@@ -141,6 +144,7 @@ func (s *Session) startUnitChannel(published *frame.Frame, viewer uint8, reveal,
 			workers = min(workers, s.publishWorkerLimit)
 		}
 	}
+	c.workers = workers
 	c.next.Store(0)
 	c.planned.Store(0)
 	c.stopped.Store(false)

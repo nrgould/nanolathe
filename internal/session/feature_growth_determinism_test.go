@@ -74,7 +74,7 @@ func TestFeatureGrowthCanonicalDeterminismRetail(t *testing.T) {
 			t.Fatal("fixture did not exceed retail live-record admission")
 		}
 		enableLifecycleBattle(t, s)
-		if unitChannelLive(s) < publishParallelMinUnits || (peer == 1 && len(s.unitChannel.scratch) <= 1) {
+		if unitChannelLive(s) < publishParallelMinUnits || (peer == 1 && s.unitChannel.workers < 1) {
 			t.Fatal("expanded fixture did not exercise the publication worker path")
 		}
 	}
