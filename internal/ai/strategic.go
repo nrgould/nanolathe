@@ -103,6 +103,14 @@ type Strategic struct {
 	// buffer instead of allocating a live-unit slice per refresh.
 	countsWalk []*units.Unit
 
+	// countsDefs and countsSeen are the same refresh's per-definition scratch:
+	// the canonical key, centre weight and builder flag resolved once for the
+	// first walked unit of each definition, and the number of its units walked
+	// since. They are filled and emptied inside one refreshCountsAndCenter call
+	// (countsTally), so nothing in them outlives the refresh.
+	countsDefs []countsDefSlot
+	countsSeen []uint32
+
 	// maxWind is the map's maximum wind word — the session's authored
 	// `maxwindspeed`, with the canonical 2000 fallback a map that authors none
 	// gets [05 R-PROD-01 §3]. The class routine's wind-generator zeroing branch
@@ -503,8 +511,12 @@ func (s *Strategic) refreshCountsAndCenter(player uint8, w *units.World) {
 		s.Counts = make(map[string]int32)
 	}
 	// Preserve known type keys, zero them for recount (retail clears i16[ntypes] each refresh) [strategic-ai.md §4].
-	for k := range s.Counts {
-		s.Counts[k] = 0
+	// Only a non-zero count is rewritten: storing zero over zero changes
+	// nothing, and the range's order reaches no result (I1).
+	for k, v := range s.Counts {
+		if v != 0 {
+			s.Counts[k] = 0
+		}
 	}
 	for k := range s.ClassVectors {
 		if _, ok := s.Counts[k]; !ok {
@@ -532,6 +544,12 @@ func (s *Strategic) refreshCountsAndCenter(player uint8, w *units.World) {
 	if w != nil {
 		// Stable iteration: units.World.Iter is pool asc; we additionally filter by player asc already handled by Iter order (I1).
 		s.countsWalk = w.AppendLive(s.countsWalk[:0])
+		// A refresh that panicked mid-walk would leave tallies behind; drop
+		// them rather than count them into this one.
+		for _, id := range s.countsSeen {
+			s.countsDefs[id] = countsDefSlot{}
+		}
+		s.countsSeen = s.countsSeen[:0]
 		for _, u := range s.countsWalk {
 			// The walk visits units that are alive and NOT DYING
 			// [08 R-P0-05 §10]; a latched death mark is separate from Alive,
@@ -549,58 +567,28 @@ func (s *Strategic) refreshCountsAndCenter(player uint8, w *units.World) {
 			if u.Def == nil {
 				continue
 			}
-			ck := u.Def.CanonicalKey
-			if ck == "" {
-				ck = canonicalKey(u.Def.UnitName)
-			} else {
-				ck = canonicalKey(ck)
-			}
-			if ck == "" {
+			// The key, the four entry guarantees, the builder test and the
+			// weight read depend on the definition alone, so countsTally
+			// resolves them once per definition per refresh and adds the
+			// counts after the walk; the float accumulation below stays per
+			// unit and in walk order [08 R-P0-05 §10].
+			//
+			// The weight is the initialization-only byte: 40 for a building,
+			// 60 for a building with a build list, 20 for a mobile builder and
+			// 0 for every other mobile unit [08 R-P0-05 §9]. There is no
+			// comparison on it, no clamp and no per-definition gate: a zero
+			// weight contributes nothing, but the unit is still walked and
+			// still counted [08 R-P0-05 §10].
+			cw, ok := s.countsTally(u.Def)
+			if !ok {
 				continue
 			}
-			// Ensure map has entry for this type even if not pre-initialized.
-			if _, ok := s.Counts[ck]; !ok {
-				// keep determinism by not altering iteration during recount; just set.
-				s.Counts[ck] = 0
-			}
-			if _, ok := s.ClassVectors[ck]; !ok {
-				// Lazily ensure vector exists; will be populated on next gated recompute or init.
-				if s.ClassVectors == nil {
-					s.ClassVectors = make(map[string]ClassVector)
-				}
-				s.ClassVectors[ck] = ClassVector{}
-			}
-			if _, ok := s.InitVectors[ck]; !ok {
-				if s.InitVectors == nil {
-					s.InitVectors = make(map[string]int8)
-				}
-				s.InitVectors[ck] = 0
-			}
-			if _, ok := s.SingleVectors[ck]; !ok {
-				if s.SingleVectors == nil {
-					s.SingleVectors = make(map[string]int8)
-				}
-				s.SingleVectors[ck] = 0
-			}
-			s.Counts[ck]++
-			if s.hasBuildOptions(ck) {
-				// The build-capable count is the construction task's own
-				// per-player gate input [08 R-AI-01 §3].
-				s.BuildCapable++
-			}
-			// One map READ per unit, never an iteration: the key is already
-			// canonical here, so this is not a sim-visible map range (I1).
-			// The byte is 40 for a building, 60 for a building with a build
-			// list, 20 for a mobile builder and 0 for every other mobile unit
-			// [08 R-P0-05 §9]. There is no comparison on it, no clamp and no
-			// per-definition gate: a zero weight contributes nothing, but the
-			// unit is still walked and still counted above [08 R-P0-05 §10].
-			cw := float32(s.InitVectors[ck])
 			weight += cw
 			accX += float32(u.X) * cw * invFixedOne
 			accY += float32(u.Y) * cw * invFixedOne
 			accZ += float32(u.Z) * cw * invFixedOne
 		}
+		s.countsFlush()
 	}
 	// Only when the weight sum is non-zero is each axis divided by it; the axis
 	// is then scaled back to 16.16 and truncated toward zero into the centre
@@ -632,6 +620,131 @@ const invFixedOne = 1 / float32(1<<16)
 // precision yields the identical integer; no float64 is introduced for it.
 func centreWord(acc float32) numeric.Fixed {
 	return numeric.Fixed(numeric.TruncateFloat32ToLow32(acc * (1 << 16)))
+}
+
+// countsDefLimit bounds the per-definition scratch table. Catalog definition
+// identities are dense from 1, so a real catalog stays far below it; an
+// identity at or above it takes countsDirect instead of growing the table.
+const countsDefLimit = 1 << 15
+
+// countsDefSlot is one definition's entry in the refresh scratch table.
+type countsDefSlot struct {
+	def     *content.UnitDef // nil: not yet walked this refresh
+	ck      string
+	weight  float32
+	builder bool
+	skip    bool // the definition folds to an empty key and is not counted
+	n       int32
+}
+
+// countsEnsure folds def's canonical key and guarantees the four per-type
+// entries exist, as the walk has always done for each counted unit. It
+// reports false for a definition whose key folds to nothing.
+func (s *Strategic) countsEnsure(def *content.UnitDef) (string, bool) {
+	ck := def.CanonicalKey
+	if ck == "" {
+		ck = canonicalKey(def.UnitName)
+	} else {
+		ck = canonicalKey(ck)
+	}
+	if ck == "" {
+		return "", false
+	}
+	// Ensure map has entry for this type even if not pre-initialized.
+	if _, ok := s.Counts[ck]; !ok {
+		s.Counts[ck] = 0
+	}
+	if _, ok := s.ClassVectors[ck]; !ok {
+		// Lazily ensure vector exists; will be populated on next gated recompute or init.
+		if s.ClassVectors == nil {
+			s.ClassVectors = make(map[string]ClassVector)
+		}
+		s.ClassVectors[ck] = ClassVector{}
+	}
+	if _, ok := s.InitVectors[ck]; !ok {
+		if s.InitVectors == nil {
+			s.InitVectors = make(map[string]int8)
+		}
+		s.InitVectors[ck] = 0
+	}
+	if _, ok := s.SingleVectors[ck]; !ok {
+		if s.SingleVectors == nil {
+			s.SingleVectors = make(map[string]int8)
+		}
+		s.SingleVectors[ck] = 0
+	}
+	return ck, true
+}
+
+// countsDirect counts one unit of def at once: the per-unit form countsTally
+// defers, kept for a definition the scratch table cannot index.
+func (s *Strategic) countsDirect(def *content.UnitDef) (float32, bool) {
+	ck, ok := s.countsEnsure(def)
+	if !ok {
+		return 0, false
+	}
+	s.Counts[ck]++
+	if s.hasBuildOptions(ck) {
+		// The build-capable count is the construction task's own per-player
+		// gate input [08 R-AI-01 §3].
+		s.BuildCapable++
+	}
+	return float32(s.InitVectors[ck]), true
+}
+
+// countsTally counts one walked unit of def and returns its centre weight.
+//
+// It is exact against countsDirect for every unit: the key folds from the
+// definition alone; once countsEnsure has run for a key, the walk writes no
+// entry of InitVectors for it again, so the weight read at the first unit is
+// the weight every later unit reads; hasBuildOptions reads only the catalog;
+// and the count and build-capable additions are integer sums, which
+// countsFlush applies after the walk with the same result. A definition
+// sharing an identity with another (fixtures that build definitions outside
+// a catalog) falls back to countsDirect, so a slot only ever counts its own
+// definition.
+func (s *Strategic) countsTally(def *content.UnitDef) (float32, bool) {
+	id := def.UnitDefID
+	if id == 0 || id >= countsDefLimit {
+		return s.countsDirect(def)
+	}
+	if int(id) >= len(s.countsDefs) {
+		s.countsDefs = append(s.countsDefs, make([]countsDefSlot, int(id)+1-len(s.countsDefs))...)
+	}
+	slot := &s.countsDefs[id]
+	if slot.def == nil {
+		ck, ok := s.countsEnsure(def)
+		*slot = countsDefSlot{def: def, ck: ck, skip: !ok}
+		if ok {
+			slot.weight = float32(s.InitVectors[ck])
+			slot.builder = s.hasBuildOptions(ck)
+		}
+		s.countsSeen = append(s.countsSeen, id)
+	} else if slot.def != def {
+		return s.countsDirect(def)
+	}
+	if slot.skip {
+		return 0, false
+	}
+	slot.n++
+	return slot.weight, true
+}
+
+// countsFlush adds the deferred per-definition counts and empties the
+// scratch table for the next refresh. Map writes are keyed, never ranged, so
+// the order of countsSeen does not reach any result (I1).
+func (s *Strategic) countsFlush() {
+	for _, id := range s.countsSeen {
+		slot := &s.countsDefs[id]
+		if !slot.skip && slot.n != 0 {
+			s.Counts[slot.ck] += slot.n
+			if slot.builder {
+				s.BuildCapable += slot.n
+			}
+		}
+		*slot = countsDefSlot{}
+	}
+	s.countsSeen = s.countsSeen[:0]
 }
 
 // lookupDef returns the UnitDef for canonical key ck via s.Catalog if available [P0-I16].

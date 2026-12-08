@@ -38,7 +38,8 @@ func (m *Manager) CollectCheckpointReferences(c *CheckpointContext) (int, error)
 //
 // Exclusions from §16.3.5: broadcastWalk, hostileWalk, rallyWalk and classifyWalk
 // are overwritten traversal scratch; strategicTypes and strategicTypesFor are
-// the immutable catalog-key cache. Shared and ResumeGenerator are the explicit
+// the immutable catalog-key cache, and strategicComplete is the memo of its
+// last accepted completeness check. Shared and ResumeGenerator are the explicit
 // Modern worker/restart exception, not fields to inspect or join. Application
 // history and the controller fragment are separate U5/U6 work (§16.3.19).
 func (m *Manager) WriteCheckpoint(e *checkpoint.Encoder, c *CheckpointContext) error {

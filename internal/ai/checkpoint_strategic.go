@@ -9,7 +9,7 @@ import (
 // Strategic retains stored maps and battle-entry metal spots without refresh.
 // setupDrawsReady gates future constructor/placement work and is retained;
 // setupDraws, negRegionW, negRegionH, posRegionW and posRegionH are the excluded
-// draw ledger and constructor intermediates. countsWalk is refresh scratch. Bound callbacks
+// draw ledger and constructor intermediates. countsWalk, countsDefs and countsSeen are refresh scratch. Bound callbacks
 // and Catalog write validated presence (§16.3.5, §16.3.19, §16.3.71).
 // ClassVector is C0,C1,C2; PlacementRegion is CellH,CellW,OffsetX,OffsetZ.
 func (s *Strategic) writeCheckpoint(e *checkpoint.Encoder) {
