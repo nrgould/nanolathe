@@ -3219,6 +3219,12 @@ func (s *System) searchUnder(r path.Request, scale int32, budget int, through ui
 				PassableValue: func(c path.Cell) uint8 {
 					return layer.passableOwn(c.X, c.Z, footX, footZ, owner, own)
 				},
+				// Each view below gives the setup ray the open-or-closed
+				// form of its own read (ray_open.go); a view without one
+				// clears it, and the ray reads PassableValue.
+				RayOpen: func(c path.Cell) bool {
+					return layer.rayOpenLearned(c.X, c.Z, footX, footZ, owner, nil, own)
+				},
 				Revise: func() {
 					reg.ReviseFor(cls, profile, revRequester, revTick)
 				},
@@ -3234,6 +3240,9 @@ func (s *System) searchUnder(r path.Request, scale int32, budget int, through ui
 				}
 				cfg.PassableValue = func(c path.Cell) uint8 {
 					return layer.passableLearned(c.X, c.Z, footX, footZ, owner, learned, own)
+				}
+				cfg.RayOpen = func(c path.Cell) bool {
+					return layer.rayOpenLearned(c.X, c.Z, footX, footZ, owner, learned, own)
 				}
 			}
 			if s.trafficNow.LegsThroughMovers {
@@ -3277,6 +3286,15 @@ func (s *System) searchUnder(r path.Request, scale int32, budget int, through ui
 				cfg.PassableValue = func(c path.Cell) uint8 {
 					return layer.passableThrough(c.X, c.Z, footX, footZ, owner, learned, walls, own)
 				}
+				// The ray's footprint answers live as long as the one ray
+				// this view serves; they are made when it first needs one.
+				var cells *rayCells
+				cfg.RayOpen = func(c path.Cell) bool {
+					if cells == nil {
+						cells = new(rayCells)
+					}
+					return layer.rayOpenThrough(c.X, c.Z, footX, footZ, owner, learned, walls, own, cells)
+				}
 			}
 			// Jam release, the pathfinding laboratory's baseline: a released
 			// unit plans over the static view with friendly mobile units
@@ -3296,6 +3314,7 @@ func (s *System) searchUnder(r path.Request, scale int32, budget int, through ui
 				cfg.PassableValue = func(c path.Cell) uint8 {
 					return layer.staticPassableKeeping(c.X, c.Z, footX, footZ, owner, learned, hostile, own)
 				}
+				cfg.RayOpen = nil
 			}
 			// Nanolathe Modern wedge escape: a requester whose committed
 			// footprint covers ground the commit's static test rejects reads
@@ -3317,6 +3336,7 @@ func (s *System) searchUnder(r path.Request, scale int32, budget int, through ui
 						}
 						roots.passable = checkpointWedgeCapture(roots.passable, override, start, fx, fz, footX, footZ)
 					}
+					cfg.RayOpen = nil
 					cfg.PassableValue = func(c path.Cell) uint8 {
 						v := base(c)
 						if v != LayerBlocked || c.X <= start.X-fx || c.X >= start.X+fx || c.Z <= start.Z-fz || c.Z >= start.Z+fz {

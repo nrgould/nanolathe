@@ -294,6 +294,11 @@ type rayMemo struct {
 	// vals holds the answer with rayMemoHeld set; zero is an empty slot.
 	vals [rayMemoSlots]uint16
 	read func(Cell) uint8
+	// open, when set, is read in place of read: a session's RayOpen behind
+	// its bounds test, answering 1 for open and 0 for closed.
+	open      func(Cell) bool
+	hasBounds bool
+	bounds    Rect
 }
 
 const (
@@ -306,7 +311,12 @@ func (m *rayMemo) passable(c Cell) uint8 {
 	if v := m.vals[i]; v != 0 && m.cells[i] == c {
 		return uint8(v)
 	}
-	v := m.read(c)
+	var v uint8
+	if m.open == nil {
+		v = m.read(c)
+	} else if (!m.hasBounds || InBounds(c, m.bounds)) && m.open(c) {
+		v = 1
+	}
 	m.cells[i], m.vals[i] = c, uint16(v)|rayMemoHeld
 	return v
 }
@@ -350,6 +360,15 @@ type SearchConfig struct {
 	// [04 R-PATH-01 §3]. Strict 3.1 and Community 3.9 never set it; Modern
 	// route claims do (docs/DESIGN_MOVEMENT_PATH.md "Modern route claims").
 	CostDir func(Cell, uint8) int32
+	// RayOpen, when set, reports whether PassableValue answers nonzero for
+	// a cell, and nothing more. The setup ray reads passability only as
+	// open or closed [04 R-PATH-01 §5][04 R-PATH-01 §15], so a reader that
+	// stops once that much is decided walks exactly the ray PassableValue
+	// walks. It is read only by the setup ray, on the goroutine that opens
+	// the search, and the session drops it when setup ends; the bounds test
+	// stays the session's own. A caller that replaces PassableValue
+	// replaces or clears it.
+	RayOpen func(Cell) bool
 	Revise  func()
 	// StartDir supplies the unit heading's quantized sector. Zero is north,
 	// retaining the pre-existing API's zero-value behavior [04 R-PATH-01 §4].
@@ -471,6 +490,10 @@ func (s *Session) Release() {
 }
 
 func (s *Session) init() {
+	// The ray's reader belongs to setup alone: nothing after it reads the
+	// world through it, and the session does not keep it.
+	open := s.cfg.RayOpen
+	s.cfg.RayOpen = nil
 	if s.cfg.Revise != nil {
 		s.cfg.Revise()
 	}
@@ -500,8 +523,10 @@ func (s *Session) init() {
 	startScaled := ScaledHeuristic(startH, s.scale)
 	if s.haveNearest {
 		// The ray reads the world through its memo (rayMemo): a cell it has
-		// already asked about answers what it answered.
-		memo := rayMemo{read: s.passValue}
+		// already asked about answers what it answered. With RayOpen set the
+		// memo asks it, behind the session's bounds test, in place of
+		// PassableValue.
+		memo := rayMemo{read: s.passValue, open: open, hasBounds: s.cfg.HasBounds, bounds: s.cfg.Bounds}
 		r := walkRay(s.cfg.Start, s.nearest, memo.passable, s.cfg.Goal, s.scale, func(c Cell, d uint8, _ bool) bool {
 			sl := s.entries.slotOf(c)
 			e := s.entries.load(sl, c)
