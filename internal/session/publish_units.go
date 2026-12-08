@@ -3,6 +3,7 @@ package session
 import (
 	"github.com/nanolathe-gg/nanolathe/internal/economy"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
+	"github.com/nanolathe-gg/nanolathe/internal/movement"
 	"github.com/nanolathe-gg/nanolathe/internal/orders"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/internal/units"
@@ -10,37 +11,24 @@ import (
 )
 
 // The per-unit half of the publication boundary: one live unit's committed
-// view, its order-queue snapshot and its radar contact. The unit channel
+// view, its order-queue view and its radar contact. The unit channel
 // (publish_parallel.go) runs these for every live unit, on the calling
 // goroutine or on joined workers; both run exactly this code.
 //
 // Every read here is of committed state the tick has finished writing, and
-// every write lands in the destination element, the element's own nested
-// storage, or the caller's staging scratch. Nothing here may write shared
-// session or service state: the workers depend on it [I1][I6].
+// every write lands in the destination element or the element's own nested
+// storage. Nothing here may write shared session or service state: the
+// workers depend on it [I1][I6].
 
-// unitPublishScratch is one executor's reusable staging storage for order
-// snapshots. Every value in it is overwritten or truncated before it is read,
-// and the snapshot is copied into the committed frame's own storage in the
-// same iteration, so no tick can observe the tick before it. It exists because
-// the queue snapshot ran for every unit every tick and was a third of
-// everything the simulation allocated.
-type unitPublishScratch struct {
-	orderSnapshot orders.SnapshotQueue
-	routePoints   []orders.SnapshotRoutePoint
-}
-
-// fillUnitView writes one live unit's committed view through vp and, when the
-// unit's queue is to be published (queued, decided by the channel before any
-// view is built), returns its order-queue snapshot. id is the unit's
-// presentation identity, allocated on the calling goroutine in slot order.
-// status is the unit's sensor status word for the viewer
+// fillUnitView writes one live unit's committed view through vp. id is the
+// unit's presentation identity, allocated on the calling goroutine in slot
+// order. status is the unit's sensor status word for the viewer
 // (publishedSensorStatus), which feeds four of the view's fields.
 //
 // The view is built THROUGH the destination element rather than as a value
 // that is then copied: UnitView is 256 bytes and this runs for every live unit
 // every tick, which made the copy alone a measurable share of the publication.
-func (s *Session) fillUnitView(vp *frame.UnitView, u *units.Unit, id uint64, queued bool, viewer uint8, reveal bool, status uint32, scratch *unitPublishScratch) (orders.SnapshotQueue, bool) {
+func (s *Session) fillUnitView(vp *frame.UnitView, u *units.Unit, id uint64, viewer uint8, reveal bool, status uint32) {
 	pieces, cargo := vp.Pieces, vp.Cargo
 	*vp = frame.UnitView{
 		InstanceID:        id,
@@ -184,44 +172,124 @@ func (s *Session) fillUnitView(vp *frame.UnitView, u *units.Unit, id uint64, que
 		}
 		vp.Pieces = appendPieceViews(vp.Pieces[:0], vm, link)
 	}
-	if !queued {
-		return orders.SnapshotQueue{}, false
-	}
+}
+
+// writeOrderQueueView writes u's order-queue view through dst, keeping the
+// order and route storage the element already held.
+//
+// It copies each queue record straight into the frame's order view. This is
+// the composition of the queue snapshot (orders.SnapshotQueueInto, with the
+// active-route provider the publication supplies) and the snapshot's
+// conversion to frame views, written as one step: the two-step form copied
+// every record of every published queue twice per tick, once into a staging
+// snapshot and again into the frame. Every field below is the value that
+// composition produced, including the presentation bounds and the nil-record
+// row [04 §3.2–3.4][07 §9]; a test locks the two forms together.
+func (s *Session) writeOrderQueueView(dst *frame.OrderQueueView, u *units.Unit) {
 	q := orders.QueueOfUnit(u)
-	activeHead := q.Head()
-	// One staging value serves every unit this executor publishes: the
-	// snapshot is copied straight into the committed frame's own reused
-	// storage by the caller, so nothing outlives the next call.
-	queue := orders.SnapshotQueueInto(scratch.orderSnapshot, q, u.Handle, func(n *orders.Node) []orders.SnapshotRoutePoint {
-		// A route is authoritative only for the node that activated it;
-		// movement.Route is keyed by unit for that active binding. Do not
-		// attach a stale route to a queued node [04 §7.3].
-		if n == nil || n != activeHead || s.Movement == nil {
-			return nil
+	primary, secondary := orders.SnapshotSegments(q)
+	r := publishedRoute{s: s, u: u, head: q.Head()}
+	pv, pt := r.writeOrderViews(dst.Primary, primary, 0)
+	sv, st := r.writeOrderViews(dst.Secondary, secondary, 1)
+	*dst = frame.OrderQueueView{
+		Unit: u.Handle, Primary: pv, Secondary: sv,
+		PrimaryTruncated: pt, SecondaryTruncated: st,
+	}
+}
+
+// publishedRoute supplies the route a published order view carries: a route
+// is authoritative only for the node that activated it; movement.Route is
+// keyed by unit for that active binding. Do not attach a stale route to a
+// queued node [04 §7.3].
+type publishedRoute struct {
+	s    *Session
+	u    *units.Unit
+	head *orders.Node
+}
+
+// route returns the unit's active route when node is the active head, or nil.
+func (r *publishedRoute) route(node *orders.Node) *movement.Route {
+	if node == nil || node != r.head || r.s.Movement == nil {
+		return nil
+	}
+	route := r.s.Movement.Routes[r.u.Handle]
+	if route == nil || !route.Active || route.Count == 0 {
+		return nil
+	}
+	return route
+}
+
+// writeOrderViews writes one queue segment's views into dst's storage. list
+// is the segment number the views carry.
+func (r *publishedRoute) writeOrderViews(dst []frame.OrderView, src []*orders.Node, list uint8) ([]frame.OrderView, bool) {
+	n := len(src)
+	truncated := false
+	if n > orders.MaxSnapshotOrdersPerList {
+		n = orders.MaxSnapshotOrdersPerList
+		truncated = true
+	}
+	if cap(dst) < n {
+		dst = make([]frame.OrderView, 0, n)
+	}
+	dst = dst[:n]
+	cat := r.s.Catalog
+	for i := 0; i < n; i++ {
+		v := &dst[i]
+		points := v.Route[:0]
+		node := src[i]
+		if node == nil {
+			// The snapshot's row for an empty record: its segment and
+			// index, and the descriptor table's row zero.
+			descriptor := orders.DescriptorFor(0)
+			*v = frame.OrderView{
+				Kind: descriptor.Name, StateLabel: descriptor.StateLabel,
+				List: list, Index: uint16(i), Route: points,
+			}
+			continue
 		}
-		r := s.Movement.Routes[u.Handle]
-		if r == nil || !r.Active || r.Count == 0 {
-			return nil
+		// The row's displayed name and state label are a constant function
+		// of its descriptor id [I6].
+		descriptor := orders.DescriptorFor(node.ID)
+		var footX, footZ int8
+		if cat != nil && node.BuildDefKey != "" {
+			if def, ok := cat.Unit(node.BuildDefKey); ok && def != nil {
+				footX, footZ = int8(def.FootprintX), int8(def.FootprintZ)
+				if node.BuildFacing&1 != 0 {
+					footX, footZ = footZ, footX
+				}
+			}
 		}
-		points := scratch.routePoints
-		if cap(points) < int(r.Count) {
-			points = make([]orders.SnapshotRoutePoint, int(r.Count))
+		routeTruncated := false
+		if route := r.route(node); route != nil {
+			count := int(route.Count)
+			if count > orders.MaxSnapshotRoutePoints {
+				count = orders.MaxSnapshotRoutePoints
+				routeTruncated = true
+			}
+			for k := 0; k < count; k++ {
+				p := route.Points[k]
+				// Route points are already integer world coordinates; only
+				// add the fixed fraction here [04 R-MOV-01 §3]. Treating
+				// them as cells stretches the Shift trail sixteenfold.
+				points = append(points, frame.RoutePoint{X: numeric.Fixed(p.X) << 16, Z: numeric.Fixed(p.Z) << 16})
+			}
 		}
-		points = points[:int(r.Count)]
-		for i := range points {
-			p := r.Points[i]
-			// Route points are already integer world coordinates; only
-			// add the fixed fraction here [04 R-MOV-01 §3]. Treating
-			// them as cells stretches the Shift trail sixteenfold.
-			points[i] = orders.SnapshotRoutePoint{X: numeric.Fixed(p.X) << 16, Z: numeric.Fixed(p.Z) << 16}
+		*v = frame.OrderView{
+			Unit: node.Owner, Target: node.Target,
+			GoalX: node.GoalX, GoalY: node.GoalY, GoalZ: node.GoalZ,
+			Kind: descriptor.Name, StateLabel: descriptor.StateLabel, MoveState: node.MoveState,
+			List: list, Index: uint16(i), DescriptorID: int32(node.ID),
+			Phase: node.Phase, CreationTick: node.CreationTick, Flags: node.Flags,
+			DynamicGate: node.DynamicGate, Deadline: node.Deadline,
+			Satisfied: node.Satisfied, PathStatus: node.PathStatus,
+			Param1: node.Param1, Param2: node.Param2, Param3: node.Param3,
+			BuildProduct: node.BuildDefKey, BuildCount: node.Param2,
+			BuildFacing: uint8(node.BuildFacing),
+			FootX:       footX, FootZ: footZ, RouteTruncated: routeTruncated,
+			Route: points,
 		}
-		scratch.routePoints = points
-		return points
-	})
-	// Carry the grown snapshot storage forward: the next unit's snapshot
-	// reuses it, and the frame keeps its own copy of what was written here.
-	scratch.orderSnapshot = queue
-	return queue, true
+	}
+	return dst, truncated
 }
 
 // unitQueuePublished is the one test of whether a unit's order queue enters

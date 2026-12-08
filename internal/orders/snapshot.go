@@ -99,6 +99,17 @@ func SnapshotQueueInto(dst SnapshotQueue, q *Queue, unit pool.Handle, route Rout
 	return out
 }
 
+// SnapshotSegments returns both of q's segments as they stand, without
+// copying, for a publication-boundary reader that copies every record into its
+// own storage before the queue can next change. The slices alias the queue:
+// the caller must not write them or keep them.
+func SnapshotSegments(q *Queue) (primary, secondary []*Node) {
+	if q == nil {
+		return nil, nil
+	}
+	return q.primary, q.secondary
+}
+
 func snapshotList(dst []SnapshotNode, src []*Node, list uint8, route RouteProvider) ([]SnapshotNode, bool) {
 	dst = dst[:0]
 	if len(src) == 0 {

@@ -47,3 +47,42 @@ func TestCommunityHUDPublicationFallbacksAndLinks(t *testing.T) {
 		t.Fatal("publication retained mutable state")
 	}
 }
+
+// TestCommunityReloadTagMatchesNameSet locks the slot-table read of the
+// Community reload tag to the name set it stands for: catalog records, a
+// record whose name another tagged record shares, records sharing a slot, a
+// gap in the slots, and weapons the catalog does not hold.
+func TestCommunityReloadTagMatchesNameSet(t *testing.T) {
+	weapon := func(key, name string, id int32, tagged bool) *content.WeaponDef {
+		w := &content.WeaponDef{DefinitionHeader: content.DefinitionHeader{CanonicalKey: key}, ReloadBar: tagged}
+		w.Name, w.ID = name, id
+		return w
+	}
+	records := []*content.WeaponDef{
+		weapon("a", "alpha", 0, true),
+		weapon("b", "beta", 1, false),
+		weapon("c", "alpha", 2, false), // untagged record, tagged name
+		weapon("d", "delta", 4, false), // slot 3 is empty
+		weapon("e", "echo", 4, true),   // shares slot 4
+		weapon("f", "foxtrot", -1, true),
+	}
+	cat := &content.Catalog{Weapons: map[string]*content.WeaponDef{}}
+	for _, w := range records {
+		cat.Weapons[w.CanonicalKey] = w
+	}
+	s := &Session{Catalog: cat}
+	names := s.communityReloadNames()
+	probes := append([]*content.WeaponDef(nil), records...)
+	probes = append(probes,
+		weapon("x", "alpha", 1, false),    // a foreign record at a used slot
+		weapon("y", "beta", 3, false),     // a foreign record at the empty slot
+		weapon("z", "echo", 99, false),    // past the table
+		weapon("w", "zulu", 0, false),     // an untagged foreign name
+		weapon("v", "foxtrot", -1, false), // a tagged name with no slot
+	)
+	for _, w := range probes {
+		if got, want := s.reloadTagged(names, w), names[w.Name]; got != want {
+			t.Fatalf("weapon %s (%s, slot %d): tag %v, name set %v", w.CanonicalKey, w.Name, w.ID, got, want)
+		}
+	}
+}
