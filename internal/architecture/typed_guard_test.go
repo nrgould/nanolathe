@@ -487,7 +487,7 @@ var mapRangeExceptions = map[string]string{
 	"internal/ai/strategic.go *Strategic.InitClassVectors 8fcd02e17c7dda3b0d0567c71d54830e90c9fd280ef197ebe5b1da2051e87e93":        "builds a key union; all later state changes use its sorted slice",
 	"internal/ai/strategic.go *Strategic.InitClassVectors e79578d327977829fe121c11424ea67b57c82eac29b688bab842f58aff975676":        "builds a key union; all later state changes use its sorted slice",
 	"internal/ai/strategic.go *Strategic.InitClassVectors 18908f679e53e3c7fe9e577e28acb6299128b38a3a14cacbd77646bff7b9c5e7":        "gathers a key union and sorts it before class-vector work",
-	"internal/ai/strategic.go *Strategic.refreshCountsAndCenter a051d045678d378db6571dac1ce6ecf5c01d4d653a78570d6dcbdfe0488ef0dc":  "resets independent per-key counters to one constant",
+	"internal/ai/strategic.go *Strategic.refreshCountsAndCenter b2624bd602a8d6c1410f565aeb359049e3b480e59458dd78a1717ab820caff66":  "resets independent per-key counters that are not already zero to one constant",
 	"internal/ai/strategic.go *Strategic.refreshCountsAndCenter 19c9bf5a91895121468b9dbc6ab2055bb4893f34da93ee33a3dfe2371bb623ea":  "adds absent keys with one constant before ordered unit traversal",
 	"internal/ai/strategic.go *Strategic.recomputeClassVectors 8fcd02e17c7dda3b0d0567c71d54830e90c9fd280ef197ebe5b1da2051e87e93":   "builds a key union; all class-vector work uses its sorted slice",
 	"internal/ai/strategic.go *Strategic.recomputeClassVectors 9590d1c8637fdc22b9f638f74db726374c799501b11248f120d070556227dd92":   "builds a key union; all class-vector work uses its sorted slice",
@@ -519,12 +519,12 @@ var mapFunctionHashes = map[string]string{
 	// sorts and full read operations so future edits require another I1 review.
 	"internal/cob/debug_capture.go *VM.DebugSnapshot":            "f19b940e78dceab1d9c60fabb131113f547a21ce600853d5626368935c55d2f1",
 	"internal/features/debug_capture.go *Service.DebugSnapshot":  "b88eeadbf744ab1a8e7d0580cf69be24c9dbbba5c567641de4968dc3aa80a6ad",
-	"internal/ai/manager.go *Manager.EnsureStrategicInitialized": "cba316ea4945f9095fea37a058826bc5f346f0451711b017b426d5ce2eefa660",
+	"internal/ai/manager.go *Manager.EnsureStrategicInitialized": "d09b71b4d78947c2cebeeb44da2150b77a0e6b84ab91b2fc2bccdf43eee1bead",
 	"internal/ai/profile.go cloneWeightTable":                    "c24030e7c8fcd13b14aeae9ef333f94c571fd0b0b98e59b14a3d7db12c86636e",
 	"internal/ai/profile.go *Profile.Difficulties":               "6ebccbe5fdec25f142139476db16d2e8dc5a6ca6df55bbfbf4a21842b8fc10bd",
 	"internal/ai/profile.go LoadProfile":                         "119b5500c827867e150450327bd13e543b91f5a0711b8b9df6f7a4eb7fc4708f",
 	"internal/ai/strategic.go *Strategic.InitClassVectors":       "22eab29d4bc94cc0442920275dd3e5613c324a5349d32f9880093cf0b854f64f",
-	"internal/ai/strategic.go *Strategic.refreshCountsAndCenter": "27025603520a216e18ea26c811992220b05173da9fe49ce7ec544913f7eb2b40",
+	"internal/ai/strategic.go *Strategic.refreshCountsAndCenter": "5a70b4e9194289e2f99e06144afcf4402fa37edd1ff8e0139f29493b692903d6",
 	// Re-audited after stored predicates and query/coefficient precision fixes [08 R-P0-05 §5].
 	// All map ranges only collect a key union; its sorted slice still drives
 	// every class-vector calculation and write (I1).
