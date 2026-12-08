@@ -227,8 +227,8 @@ func TestMovedUnitRefreshesVisibilitySameTick(t *testing.T) {
 
 	// Battle-entry-style bulk publish at the units' current cells.
 	publishVisibilityForAll(s)
-	stamp0 := s.visStamps[int(h0)]
-	stamp1 := s.visStamps[int(h1)]
+	stamp0 := s.visStamps.stamp(h0)
+	stamp1 := s.visStamps.stamp(h1)
 	if stamp0 == (visStamp{}) {
 		t.Fatalf("mover stamp not published at entry: %+v", stamp0)
 	}
@@ -239,7 +239,7 @@ func TestMovedUnitRefreshesVisibilitySameTick(t *testing.T) {
 	s.stepAuthoritativePhases(1)
 	s.publishSnapshot(1)
 
-	newStamp, seen := s.visStamps[int(h0)]
+	newStamp, seen := s.visStamps.get(h0)
 	if !seen {
 		t.Fatal("mover lost its stamp after the step")
 	}
@@ -251,8 +251,8 @@ func TestMovedUnitRefreshesVisibilitySameTick(t *testing.T) {
 		t.Fatalf("mover stamp cell = (%d,%d), want (%d,%d)", newStamp.cx, newStamp.cz, wantCx, wantCz)
 	}
 	// The unchanged unit's stored stamp key is identical (writes nothing).
-	if s.visStamps[int(h1)] != stamp1 {
-		t.Fatalf("stationary unit stamp changed: %+v -> %+v", stamp1, s.visStamps[int(h1)])
+	if s.visStamps.stamp(h1) != stamp1 {
+		t.Fatalf("stationary unit stamp changed: %+v -> %+v", stamp1, s.visStamps.stamp(h1))
 	}
 
 	// Coverage is queryable immediately after the same committed tick.

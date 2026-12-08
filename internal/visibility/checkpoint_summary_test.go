@@ -30,7 +30,7 @@ func TestCheckpointVisibilitySummaryVectorAndBlindSpots(t *testing.T) {
 	// enter the cheap row, even when a full binding validator would refuse.
 	s.mode &^= ModeFogCacheValid
 	s.W, s.H = -1, 999
-	s.footprints = map[ObserverID]footprint{1: {cx: 99}}
+	s.footprints = footprintsOf(map[ObserverID]footprint{1: {cx: 99}})
 	s.Community.SetAllied(func(PlayerID, PlayerID) bool { panic("callback") })
 	var blind checkpoint.Summary
 	blind.Word(19)

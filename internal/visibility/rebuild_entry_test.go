@@ -84,7 +84,7 @@ func TestRebuildEntryWithBothBitsClearFillsAllVisible(t *testing.T) {
 	}
 	// Step 3 is gated on mode bit 1, so the saved observer record survives the
 	// rebuild untouched [08 R-ENTRY-01 §7] step 3.
-	if _, ok := s.footprints[1]; !ok {
+	if _, ok := s.footprints.get(1); !ok {
 		t.Fatal("rebuild discarded the saved observer record while current coverage was disabled")
 	}
 }
@@ -128,7 +128,7 @@ func TestRebuildEntryRetainsRayTileAndClearsHeightBeforeThrottle(t *testing.T) {
 			if got := s.byteGrids[0][idx]; got != 1+tc.want {
 				t.Fatalf("ordinary refresh changed rebuilt count: %d", got)
 			}
-			stored := s.footprints[1]
+			stored, _ := s.footprints.get(1)
 			if tc.want == 0 && (stored.storedByte != 0 || stored.live) {
 				t.Fatalf("throttled record retained a contribution: %+v", stored)
 			}
@@ -152,8 +152,8 @@ func TestRebuildEntryCircularShapeZeroPublishesDirectly(t *testing.T) {
 	eligible[0] = true
 	s.RebuildEntry(eligible, []ModeRefreshObserver{{ID: 1, Observer: ob}})
 	idx := int(ob.CZ*s.W + ob.CX)
-	if got := s.byteGrids[0][idx]; got != 1 || s.footprints[1].storedByte != 0 {
-		t.Fatalf("Circular index-zero publication = %d, stored = %+v", got, s.footprints[1])
+	if stored, _ := s.footprints.get(1); s.byteGrids[0][idx] != 1 || stored.storedByte != 0 {
+		t.Fatalf("Circular index-zero publication = %d, stored = %+v", s.byteGrids[0][idx], stored)
 	}
 	s.RetireObserver(1)
 	if got := s.byteGrids[0][idx]; got != 0 {

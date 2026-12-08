@@ -338,9 +338,6 @@ func (s *Service) Refresh(id ObserverID, ob Observer) {
 	if s == nil || !validPlayer(ob.Owner) || s.wordMask == nil {
 		return
 	}
-	if s.footprints == nil {
-		s.footprints = make(map[ObserverID]footprint)
-	}
 	ray := s.mode&ModeTerrainRay != 0
 	quantized := int32(s.spriteShapeIndex(ob.Radius))
 	if ray {
@@ -353,7 +350,7 @@ func (s *Service) Refresh(id ObserverID, ob Observer) {
 		storedByte = uint8(quantized)
 	}
 
-	old, had := s.footprints[id]
+	old, had := s.footprints.get(id)
 	if had {
 		moved := old.owner != ob.Owner || old.storedCX != storedCX || old.storedCZ != storedCZ
 		changed := old.storedByte != storedByte
@@ -382,11 +379,11 @@ func (s *Service) Refresh(id ObserverID, ob Observer) {
 	// Only the ray branch rejects an off-map observer cell. Circular masks
 	// still publish their clipped overlap [03 R-VIS-01 §2].
 	if ray && (uint32(ob.CX) >= uint32(s.W) || uint32(ob.CZ) >= uint32(s.H)) {
-		s.footprints[id] = next
+		s.footprints.set(id, next)
 		return
 	}
 	next.live = true
-	s.footprints[id] = next
+	s.footprints.set(id, next)
 	if record == nil {
 		if s.removalRecords == nil {
 			s.removalRecords = make(map[ObserverID]*removalRecord)
@@ -402,15 +399,15 @@ func (s *Service) Refresh(id ObserverID, ob Observer) {
 // reconstructing one from a unit that may already have moved or changed owner.
 // It returns whether local presentation was dirtied [03 §3.2].
 func (s *Service) RetireObserver(id ObserverID) bool {
-	if s == nil || s.footprints == nil {
+	if s == nil {
 		return false
 	}
-	old, ok := s.footprints[id]
+	old, ok := s.footprints.get(id)
 	if !ok {
 		return false
 	}
 	dirty := s.removeFootprint(old, s.removalRecords[id])
-	delete(s.footprints, id)
+	s.footprints.del(id)
 	delete(s.removalRecords, id)
 	return dirty
 }
@@ -455,8 +452,8 @@ func (s *Service) removeFootprint(old footprint, record *removalRecord) bool {
 // Forget drops an observer's stored footprint without touching the grids. The
 // caller unpublishes first when it wants the coverage removed.
 func (s *Service) Forget(id ObserverID) {
-	if s != nil && s.footprints != nil {
-		delete(s.footprints, id)
+	if s != nil {
+		s.footprints.del(id)
 	}
 	if s != nil {
 		delete(s.removalRecords, id)

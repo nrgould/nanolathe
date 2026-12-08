@@ -113,7 +113,7 @@ func TestRemovalReplayMatchesWalkingRemoval(t *testing.T) {
 						}
 						where[id] = p
 						ob := Observer{Owner: PlayerID(id % 3), CX: p.x, CZ: p.z, HeightByte: uint8(next(48)), Radius: radii[next(4)]}
-						if old, ok := replay.footprints[id]; ok && old.live && replay.removalRecords[id].matches(old, ray) {
+						if old, ok := replay.footprints.get(id); ok && old.live && replay.removalRecords[id].matches(old, ray) {
 							replayed++
 						}
 						replay.Refresh(id, ob)

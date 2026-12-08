@@ -445,7 +445,7 @@ func RestoreRetailBattleCore(stage *RetailBattleStage) error {
 		if err := restoreRetailMapping(s, image.Mapping); err != nil {
 			return err
 		}
-		s.visStamps = make(map[int]visStamp)
+		s.visStamps.reset()
 		publishVisibilityForAll(s)
 	}
 	if s.Features != nil && s.Features.BurnSoundHook() != nil {

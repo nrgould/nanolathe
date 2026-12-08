@@ -3,7 +3,6 @@ package visibility
 import (
 	"bytes"
 	"encoding/hex"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -48,10 +47,10 @@ func visibilityCheckpointFixture(t *testing.T) (*Service, *CheckpointContext) {
 		terrain: &world.Terrain{}, viewerDefeated: true,
 		wordMask: []uint16{0x8001, 0x02ff},
 		team:     [10]uint16{1, 2, 4, 8, 16, 32, 64, 128, 256, 0xffff},
-		footprints: map[ObserverID]footprint{
+		footprints: footprintsOf(map[ObserverID]footprint{
 			256: {cx: 6, cz: -7, heightByte: 8, live: false, owner: 9, quantized: 10, radius: -11, storedByte: 12, storedCX: 13, storedCZ: -14},
 			2:   {cx: -1, cz: 2, heightByte: 3, live: true, owner: 4, quantized: -5, radius: 6, storedByte: 7, storedCX: -8, storedCZ: 9},
-		},
+		}),
 	}
 	for player := range s.byteGrids {
 		s.byteGrids[player] = []byte{byte(player), 255 - byte(player)}
@@ -133,8 +132,8 @@ func TestVisibilityCheckpointRetainsStoredState(t *testing.T) {
 		{"wide.presence", func(v *Service) { v.wide[0] = nil }},
 		{"wordMask.rowOrder", func(v *Service) { slices.Reverse(v.wordMask) }},
 		{"wordMask.unclassified", func(v *Service) { v.wordMask[0] ^= 0x8000 }},
-		{"footprints.key", func(v *Service) { v.footprints[3] = v.footprints[2]; delete(v.footprints, 2) }},
-		{"footprints.presence", func(v *Service) { delete(v.footprints, 256) }},
+		{"footprints.key", func(v *Service) { f, _ := v.footprints.get(2); v.footprints.set(3, f); v.footprints.del(2) }},
+		{"footprints.presence", func(v *Service) { v.footprints.del(256) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			value := cloneVisibilityCheckpointFixture(s)
@@ -161,9 +160,9 @@ func TestVisibilityCheckpointRetainsStoredState(t *testing.T) {
 	} {
 		t.Run("inactiveFootprint."+test.name, func(t *testing.T) {
 			value := cloneVisibilityCheckpointFixture(s)
-			f := value.footprints[256] // Inactive records must not lose residuals.
+			f, _ := value.footprints.get(256) // Inactive records must not lose residuals.
 			test.edit(&f)
-			value.footprints[256] = f
+			value.footprints.set(256, f)
 			if bytes.Equal(visibilityCheckpointBytes(t, value, c), baseline) {
 				t.Fatal("inactive footprint mutation did not change payload")
 			}
@@ -177,7 +176,12 @@ func TestVisibilityCheckpointOrderExclusionsAndPurity(t *testing.T) {
 	// Reverse insertion order and replace the terrain pointer. This owner's
 	// terrain edge identifies the singleton, not its address; U6 owns alias
 	// validation against the world owner (DESIGN_MULTIPLAYER §16.3.11).
-	s.footprints = map[ObserverID]footprint{2: s.footprints[2], 256: s.footprints[256]}
+	f2, _ := s.footprints.get(2)
+	f256, _ := s.footprints.get(256)
+	var reversed footprintTable
+	reversed.set(256, f256)
+	reversed.set(2, f2)
+	s.footprints = reversed
 	s.terrain = &world.Terrain{CellW: -10, CellH: -20}
 	s.mode &^= ModeFogCacheValid
 	s.fog = FogCache{
@@ -220,7 +224,7 @@ func TestVisibilityCheckpointAbsence(t *testing.T) {
 	if !bytes.Equal(got, make([]byte, 137)) {
 		t.Fatalf("empty payload = %x; want 137 zero bytes", got)
 	}
-	s.footprints = make(map[ObserverID]footprint)
+	s.footprints = footprintTable{rows: []footprintRow{}, over: []overflowFootprint{}}
 	s.wordMask = []uint16{}
 	for i := range s.byteGrids {
 		s.byteGrids[i] = []byte{}
@@ -251,7 +255,7 @@ func TestVisibilityCheckpointRetainsCoverageAcrossRuleSwitches(t *testing.T) {
 	b.Refresh(301, Observer{Owner: 0, CX: 7, CZ: 7, Radius: 160})
 	b.Refresh(301, Observer{Owner: 0, CX: 6, CZ: 6, Radius: 160})
 	b.Rules = ModernRules{}
-	if !reflect.DeepEqual(a.byteGrids, b.byteGrids) || !reflect.DeepEqual(a.footprints, b.footprints) {
+	if !reflect.DeepEqual(a.byteGrids, b.byteGrids) || !reflect.DeepEqual(a.footprints.asMap(), b.footprints.asMap()) {
 		t.Fatal("the distant round trip did not preserve bytes and footprints")
 	}
 	if bytes.Equal(visibilityCheckpointBytes(t, a, context), visibilityCheckpointBytes(t, b, context)) {
@@ -337,7 +341,7 @@ func cloneVisibilityCheckpointFixture(s *Service) *Service {
 		out.byteGrids[i] = slices.Clone(s.byteGrids[i])
 		out.wide[i] = slices.Clone(s.wide[i])
 	}
-	out.footprints = maps.Clone(s.footprints)
+	out.footprints = s.footprints.clone()
 	out.fog.ch0, out.fog.ch1, out.fog.in = slices.Clone(s.fog.ch0), slices.Clone(s.fog.ch1), slices.Clone(s.fog.in)
 	out.spokeCache = slices.Clone(s.spokeCache)
 	for i, table := range s.spokeCache {
