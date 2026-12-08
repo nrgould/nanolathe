@@ -60,9 +60,6 @@ type smoothSearch struct {
 
 func (s *smoothSearch) Popped() int { return s.Search.Popped() + s.probes }
 
-// SetupPending forwards the wrapped search's deferred setup (SetupPending).
-func (s *smoothSearch) SetupPending() bool { return SetupPending(s.Search) }
-
 func (s *smoothSearch) Resume(budget int) ([]Point, Status, bool) {
 	if s.done {
 		return s.out, s.status, true

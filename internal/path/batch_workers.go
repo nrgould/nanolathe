@@ -73,7 +73,7 @@ func (r *batchRound) reset() {
 // add appends a search to the round. Its work so far is read now, on the
 // simulation goroutine, so the round reports only what it adds.
 func (r *batchRound) add(unit pool.Handle, search Search, budget int) {
-	r.items = append(r.items, batchItem{unit: unit, search: search, budget: budget, before: search.Popped(), pending: SetupPending(search)})
+	r.items = append(r.items, batchItem{unit: unit, search: search, budget: budget, before: search.Popped(), pending: search.SetupPending()})
 }
 
 // release drops the round's references to searches and routes, which the

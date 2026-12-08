@@ -312,7 +312,7 @@ func (s *Scheduler) admitBatch(tick uint32, bp batchProvider, maxSearches int, t
 			continue
 		}
 		s.recordBatchTrace(req, work, tick)
-		s.latched = append(s.latched, latchedSearch{req: req, player: player, scale: scale, slot: slot, pending: SetupPending(search)})
+		s.latched = append(s.latched, latchedSearch{req: req, player: player, scale: scale, slot: slot, pending: search.SetupPending()})
 	}
 	return total
 }

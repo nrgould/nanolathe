@@ -452,7 +452,7 @@ func TestPathBatchDeferredSetupRunsInTheRound(t *testing.T) {
 		for tick = 1; tick <= 400 && len(published) < 12; tick++ {
 			s.Tick(tick)
 			for i := range s.latched {
-				if SetupPending(p.sessions[s.latched[i].req.Unit]) || s.latched[i].pending {
+				if p.sessions[s.latched[i].req.Unit].SetupPending() || s.latched[i].pending {
 					t.Fatalf("call %d ended with the setup of unit %d pending", tick, s.latched[i].req.Unit)
 				}
 			}

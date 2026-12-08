@@ -43,6 +43,12 @@ type Search interface {
 	// Release hands back any storage the search borrowed for the request.
 	// Every caller that drops a search owes this call.
 	Release()
+
+	// SetupPending reports whether the search was opened with
+	// SearchConfig.DeferSetup and its first Resume has not yet run the
+	// setup ray. A search that cannot defer its setup answers false; a
+	// wrapper answers for the search it wraps.
+	SetupPending() bool
 }
 
 // Kernel creates resumable searches. It is asked **once per search request**
@@ -68,11 +74,3 @@ type RetailKernel struct{}
 
 // NewSession opens and seeds a retail search for cfg.
 func (RetailKernel) NewSession(cfg SearchConfig) Search { return NewSession(cfg) }
-
-// SetupPending reports whether search was opened with
-// SearchConfig.DeferSetup and has not yet run its setup ray. A search that
-// cannot defer its setup never reports it pending.
-func SetupPending(search Search) bool {
-	d, ok := search.(interface{ SetupPending() bool })
-	return ok && d.SetupPending()
-}

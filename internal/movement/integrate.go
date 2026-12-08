@@ -3400,11 +3400,11 @@ func (s *System) searchUnder(r path.Request, scale int32, budget int, through ui
 		setHandleRow(&s.sessions, idx, &pathWorkingSet{session: sess, goal: r.Goal, activation: r.Activation, through: through, checkpoint: roots})
 		// A deferred setup notifies when the batch settles the round that
 		// ran it (SettleBatch).
-		if !path.SetupPending(sess) {
+		if !sess.SetupPending() {
 			s.notifySetup(r, sess.Notified())
 		}
 	}
-	if budget <= 0 && path.SetupPending(sess) {
+	if budget <= 0 && sess.SetupPending() {
 		// Nanolathe Modern parallel path batches: opening stops before the
 		// setup ray, which the batch round walks.
 		return path.WorkResult{}

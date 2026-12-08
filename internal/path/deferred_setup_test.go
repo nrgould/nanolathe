@@ -71,17 +71,17 @@ func TestDeferredSetupMatchesSetupAtOpening(t *testing.T) {
 				if *eagerRevised != 1 || *lazyRevised != 1 {
 					t.Fatalf("%s/%s: revision pass ran %d and %d times at opening, want once each", k.name, tc.name, *eagerRevised, *lazyRevised)
 				}
-				if SetupPending(eager) {
+				if eager.SetupPending() {
 					t.Fatalf("%s/%s: a search opened without DeferSetup reports its setup pending", k.name, tc.name)
 				}
 				if eager.Config().DeferSetup || lazy.Config().DeferSetup {
 					t.Fatalf("%s/%s: an opened search still asks for deferral", k.name, tc.name)
 				}
-				pendingAtOpen := SetupPending(lazy)
+				pendingAtOpen := lazy.SetupPending()
 				for slice := 0; ; slice++ {
 					ep, es, ed := eager.Resume(budget)
 					lp, ls, ld := lazy.Resume(budget)
-					if SetupPending(lazy) {
+					if lazy.SetupPending() {
 						t.Fatalf("%s/%s: setup still pending after a resume", k.name, tc.name)
 					}
 					if !slices.Equal(ep, lp) || es != ls || ed != ld {
