@@ -3460,7 +3460,22 @@ in 1,800 ticks for four fleas at one dead end).
    stands now, and reads the whole footprint only when it no longer blocks
    (`ClassLayer.witnessedBlocked`). The remembered cell changes which cell is
    read first and never the answer, so nothing keeps it current and it is
-   never saved. The probe is
+   never saved. Within one probe an anchor is read once and answered again
+   from that read (`ClassLayer.staticPassableProbed`): the probe writes
+   nothing the read depends on. A unit that stands short of its goal is
+   probed again every few ticks from the same cell toward the same goal, so
+   each unit's last probe is kept as the questions it asked and the answers
+   it got: whether the goal was satisfied at the start, the goal's cells,
+   and for each anchor whether its static read was passable, which is all
+   the walk reads of it, with the goal's heuristic there when it was
+   (`System.sealedProbe`). What the probe asks next depends only on the
+   answers it has had, so when the goal and the map give those answers to
+   those questions again the probe would end as it ended before, and its
+   result is returned without the walk. The questions are asked of the map
+   as it stands, so nothing has to report a change, and any other answer
+   runs the probe in full. The kept probes are bounded in size, dropped with
+   their unit and never saved; a probe with none is the full probe
+   (`sealed_trace_test.go`). The probe is
    *sealed* when the wall follow closes its loop (the cursors meet) or
    exhausts every sector without touching a goal cell, reaching its target or
    entering the goal's zero-heuristic band. A sealed probe records a

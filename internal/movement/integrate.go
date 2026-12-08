@@ -223,6 +223,13 @@ type System struct {
 	unreachable      []unreachableCert
 	unreachableLive  int
 	unreachableGoals []path.Cell
+	// sealedTraces holds each unit's last goal-sealed probe as questions and
+	// answers, dense by handle and never ranged, and sealedAsksLive counts the
+	// questions the live ones hold (unreachable_move.go sealedProbe). They
+	// spare a repeated probe its walk and never change its verdict, so they
+	// are not saved and a load starts with none.
+	sealedTraces   []sealedTrace
+	sealedAsksLive int
 	// jamReleases is the Modern jam-release state, dense by handle and never
 	// ranged. It stays empty unless the bound rules release jams, is cleared
 	// when the unit is forgotten or restored, and is not saved: a load starts

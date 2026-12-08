@@ -155,6 +155,8 @@ func TestMovementCheckpointScratchAndDiagnosticsExcluded(t *testing.T) {
 	s.pocketSeen = []bool{true}
 	s.pocketStack = []Cell{{X: 9}}
 	s.unreachableGoals = []path.Cell{{X: 10}}
+	s.sealedTraces = []sealedTrace{{live: true, asks: []sealedAsk{{x: 3, z: 4, open: true}}}}
+	s.sealedAsksLive = 1
 	s.searchCfg.Revise = func() { panic("scratch called") }
 	s.passAlliance = func(uint8, uint8) bool { panic("per-tick scratch called") }
 	if b := movementCheckpointBytes(t, s); !bytes.Equal(a, b) {

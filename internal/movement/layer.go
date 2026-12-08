@@ -120,6 +120,15 @@ type ClassLayer struct {
 	// derived, never saved, and written only by the simulation goroutine.
 	witness []uint8
 
+	// probed keeps the goal-sealed probe's answers, per anchor, for the
+	// length of one probe: the probe's generation above the answer's eight
+	// bits (staticPassableProbed). The probe's wall follow asks about one
+	// anchor from each cell beside it. Derived, never saved, written only by
+	// the simulation goroutine, and nothing is kept from one probe to the
+	// next.
+	probed    []uint32
+	probedGen uint32
+
 	// fullStamps counts how many times this layer has been rebuilt end to end
 	// by stampAll. It is a HOST diagnostic and nothing else: no simulation
 	// branch reads it, it consumes no random draw, and a host samples it

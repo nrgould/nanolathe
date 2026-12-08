@@ -1,6 +1,8 @@
 package movement
 
 import (
+	"slices"
+
 	"github.com/nanolathe-gg/nanolathe/internal/orders"
 	"github.com/nanolathe-gg/nanolathe/internal/path"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
@@ -167,15 +169,142 @@ func (s *System) goalSealedFrom(u *units.Unit, goal path.Goal, frontier int32) b
 	learned := s.rules().LearnedTerrain(s)
 	start := s.pathStartCell(u)
 	bounds := path.Rect{Max: path.Cell{X: s.Terrain.CellW - 1, Z: s.Terrain.CellH - 1}}
-	var probe path.GoalSealedProbe
-	probe, s.unreachableGoals = path.ProbeGoalSealed(start, goal, true, bounds, func(c path.Cell) uint8 {
-		return layer.staticPassableWitnessed(c.X, c.Z, footX, footZ, owner, learned)
-	}, s.unreachableGoals)
+	probe, _ := s.sealedProbe(u.Handle, sealedKey{layer: layer, learned: learned, start: start, max: bounds.Max, footX: footX, footZ: footZ, owner: owner}, goal)
 	if !probe.Sealed {
 		return false
 	}
 	dx, dz := probe.Frontier.X-start.X, probe.Frontier.Z-start.Z
 	return max(dx, -dx, dz, -dz) <= frontier
+}
+
+// sealedKey names what one goal-sealed probe was asked from: the layer and
+// reading it probed, the cell it started on and the last cell of the map.
+type sealedKey struct {
+	layer        *ClassLayer
+	learned      *LearnedTerrain
+	start, max   path.Cell
+	footX, footZ int16
+	owner        uint8
+}
+
+// sealedAsk is one question a goal-sealed probe asked the static view, with
+// the answer, and for a passable anchor the goal's heuristic there. The
+// answer is kept as passable or not, which is all the probe's walk reads of
+// it (path.ProbeGoalSealed).
+type sealedAsk struct {
+	h    int32
+	x, z uint16
+	open bool
+}
+
+// sealedTrace is a unit's last goal-sealed probe written down as the
+// questions it asked and the answers it got: whether the goal was satisfied
+// at the start, the goal's cells, and every anchor in the order the probe
+// first asked about it.
+type sealedTrace struct {
+	key       sealedKey
+	live      bool
+	satisfied bool
+	cells     []path.Cell
+	asks      []sealedAsk
+	probe     path.GoalSealedProbe
+}
+
+const (
+	// sealedTraceAsks is the most anchors one trace holds; a longer probe
+	// is not written down. sealedTraceBudget is the most all traces hold.
+	// Both bound memory only: a probe with no trace is run in full.
+	sealedTraceAsks   = 1 << 14
+	sealedTraceBudget = 1 << 22
+)
+
+// sealedProbe is path.ProbeGoalSealed over the static view key names, for
+// unit h. A unit that stands short of its goal is probed again every few
+// ticks from the same cell toward the same goal, and almost always over the
+// same map. The probe is a fixed procedure: what it asks next depends only on
+// the answers it has had. So when the goal and the map give the last probe's
+// answers to the last probe's questions, a new probe would ask those
+// questions, get those answers and end as that one ended, and its result is
+// returned without walking. The questions are asked of the map as it stands
+// now, so nothing has to say when the map changed; any other answer runs the
+// probe in full. The traces are derived, never saved, and never change a
+// verdict. kept reports that the result came from the kept probe.
+func (s *System) sealedProbe(h pool.Handle, key sealedKey, goal path.Goal) (probe path.GoalSealedProbe, kept bool) {
+	s.sealedTraces = growHandleRow(s.sealedTraces, int(h))
+	tr := &s.sealedTraces[h]
+	if tr.live {
+		if tr.key == key && s.sealedTraceHolds(tr, goal) {
+			return tr.probe, true
+		}
+		s.sealedAsksLive -= len(tr.asks)
+		tr.live = false
+	}
+	tr.asks = tr.asks[:0]
+	// The anchors are kept as sixteen-bit pairs.
+	record := key.max.X < 1<<16 && key.max.Z < 1<<16
+	if record {
+		tr.satisfied = goal.StartSatisfied(key.start)
+		tr.cells = goal.Enumerate(tr.cells[:0])
+	}
+	layer := key.layer
+	layer.beginProbe()
+	probe, s.unreachableGoals = path.ProbeGoalSealed(key.start, goal, true, path.Rect{Max: key.max}, func(c path.Cell) uint8 {
+		v, first := layer.staticPassableProbed(c.X, c.Z, key.footX, key.footZ, key.owner, key.learned)
+		if first && record {
+			if len(tr.asks) == sealedTraceAsks {
+				record = false
+				return v
+			}
+			a := sealedAsk{x: uint16(c.X), z: uint16(c.Z), open: v != LayerBlocked}
+			if a.open {
+				a.h = goal.H(c)
+			}
+			tr.asks = append(tr.asks, a)
+		}
+		return v
+	}, s.unreachableGoals)
+	if record && s.sealedAsksLive+len(tr.asks) <= sealedTraceBudget {
+		tr.key, tr.probe, tr.live = key, probe, true
+		s.sealedAsksLive += len(tr.asks)
+	} else {
+		tr.asks = nil
+	}
+	return probe, false
+}
+
+// sealedTraceHolds reports whether the goal and the static view now give
+// tr's answers to tr's questions.
+func (s *System) sealedTraceHolds(tr *sealedTrace, goal path.Goal) bool {
+	k := &tr.key
+	if goal.StartSatisfied(k.start) != tr.satisfied {
+		return false
+	}
+	s.unreachableGoals = goal.Enumerate(s.unreachableGoals[:0])
+	if !slices.Equal(s.unreachableGoals, tr.cells) {
+		return false
+	}
+	for i := range tr.asks {
+		a := &tr.asks[i]
+		x, z := int32(a.x), int32(a.z)
+		if open := k.layer.staticPassableWitnessed(x, z, k.footX, k.footZ, k.owner, k.learned) != LayerBlocked; open != a.open {
+			return false
+		}
+		if a.open && goal.H(path.Cell{X: x, Z: z}) != a.h {
+			return false
+		}
+	}
+	return true
+}
+
+// forgetSealedTrace drops h's trace, if any. It never grows the row.
+func (s *System) forgetSealedTrace(h pool.Handle) {
+	if s == nil || int(h) >= len(s.sealedTraces) {
+		return
+	}
+	if tr := &s.sealedTraces[h]; tr.live {
+		s.sealedAsksLive -= len(tr.asks)
+	}
+	s.sealedTraces[h] = sealedTrace{}
 }
 
 // setUnreachable writes one certificate row, keeping the live count the
@@ -225,6 +354,38 @@ func (l *ClassLayer) staticPassableKeeping(x, z int32, footX, footZ int16, playe
 // goroutine may call it: a parallel path batch's readers use the others.
 func (l *ClassLayer) staticPassableWitnessed(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain) uint8 {
 	return l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true)
+}
+
+// beginProbe starts one goal-sealed probe over l: no answer of an earlier
+// probe counts in it.
+func (l *ClassLayer) beginProbe() {
+	if l.probed == nil {
+		l.probed = make([]uint32, int(l.W)*int(l.H))
+	}
+	if l.probedGen++; l.probedGen >= 1<<24 {
+		clear(l.probed)
+		l.probedGen = 1
+	}
+}
+
+// staticPassableProbed is staticPassableWitnessed asked once per anchor in
+// one probe. A probe is a pure read of the map: it writes no terrain,
+// occupancy, mover, mapping or learned state, and nothing else runs while it
+// does, so a repeated question has the answer the first one got. first
+// reports that the anchor had not been asked about in this probe. The caller
+// began the probe (beginProbe) and asks with one footprint, player and
+// learned view throughout it.
+func (l *ClassLayer) staticPassableProbed(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain) (value uint8, first bool) {
+	if x < 0 || z < 0 || x >= l.W || z >= l.H {
+		return l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true), true
+	}
+	slot := &l.probed[z*l.W+x]
+	if *slot>>8 == l.probedGen {
+		return uint8(*slot), false
+	}
+	v := l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true)
+	*slot = l.probedGen<<8 | uint32(v)
+	return v, true
 }
 
 func (l *ClassLayer) staticRead(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain, keep func(id int) bool, own *ownFootprint, witnessed bool) uint8 {

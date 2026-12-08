@@ -50,6 +50,7 @@ func (s *System) ForgetUnit(h pool.Handle) {
 	s.DeactivateMove(h)
 	s.clearJamRelease(h)
 	s.clearTraffic(h)
+	s.forgetSealedTrace(h)
 	if s.Scheduler != nil {
 		s.CancelPathRequest(h)
 	}
