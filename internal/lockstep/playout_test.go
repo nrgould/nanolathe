@@ -158,6 +158,59 @@ func TestPlayoutWindowHostDisplayRates(t *testing.T) {
 	}
 }
 
+// A relay following a slow seat seals below the room's speed (DESIGN_MULTIPLAYER
+// §4.4). Releasing at the room's interval would then underrun and refill in a
+// short cycle: a double release, then a gap of three host steps. Measured
+// before the client followed the arrival rate, grants at 80% of speed 10 on
+// a 60 Hz display left 45 gaps of 100 ms in 15 s. The client now releases at
+// the arrival interval it observes, so after one observation window no gap
+// exceeds two of those intervals, and a room at its speed is untouched.
+func TestPlayoutFollowsSlowedGrants(t *testing.T) {
+	const period = time.Second / 30
+	for _, share := range []int{100, 80, 60} {
+		for _, hz := range []int{60, 75, 144} {
+			now := time.Unix(0, 0)
+			start := now
+			p := playoutClock{now: func() time.Time { return now }}
+			arrival := playoutInterval * 100 / time.Duration(share)
+			refresh := time.Second / time.Duration(hz)
+			hostSteps := func(k int) int64 { return (int64(k)*int64(refresh) + int64(period)/2) / int64(period) }
+			queued, delivered, worstQueue := 0, 0, 0
+			var last, worstGap time.Duration
+			for k := 1; time.Duration(k)*refresh <= 20*time.Second; k++ {
+				at := time.Duration(k) * refresh
+				now = start.Add(at)
+				for time.Duration(delivered+1)*arrival+5*time.Millisecond <= at {
+					delivered++
+					queued++
+				}
+				for range hostSteps(k) - hostSteps(k-1) {
+					n := p.due(queued)
+					queued -= n
+					if n > 0 {
+						if last > 4*time.Second {
+							worstGap = max(worstGap, at-last)
+						}
+						last = at
+					}
+				}
+				if at > 4*time.Second {
+					worstQueue = max(worstQueue, queued)
+				}
+			}
+			if share == 100 && p.follow != 0 {
+				t.Errorf("%d Hz: followed %v at the room's speed", hz, p.follow)
+			}
+			if worstGap > 2*arrival {
+				t.Errorf("%d%% at %d Hz: a %v gap between releases, want at most %v", share, hz, worstGap, 2*arrival)
+			}
+			if worstQueue > 3 {
+				t.Errorf("%d%% at %d Hz: %d grants queued", share, hz, worstQueue)
+			}
+		}
+	}
+}
+
 type clientAck struct {
 	tick  uint32
 	hash  [32]byte
