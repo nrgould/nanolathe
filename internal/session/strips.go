@@ -321,6 +321,27 @@ type stripObject struct {
 	// blits: 0 is `smoke 1` and 1 is `smoke 2` [06 R-WFX-01 §1][06 R-WFX-01 §5].
 	smokeSelector uint8
 
+	// nanoExpiryKnown says nanoNextExpiry describes the current list.
+	nanoExpiryKnown bool
+
+	// nanoNextExpiry is the least nonzero expiry in a nano container's list,
+	// or zero when no sub-record has a deadline. The sweep's per-record test
+	// `expiry != 0 && tick > expiry` fires for some record exactly when it
+	// fires for this one, so one compare answers it for the whole list.
+	// Derived storage: recomputed whenever the list changes, never captured.
+	nanoNextExpiry uint32
+
+	// nanoLag counts the phase-11 sweeps whose advance a nano container's
+	// stored sub-records have not yet applied. A nano record's advance reads
+	// only itself and nothing in the simulation reads its position or
+	// colour, so the sweep defers the walk until the list must change (a
+	// record expires or a spawn appends) and every reader applies the lag:
+	// nanoCurrent for one record, settleNano to bring the list up to date.
+	// It counts sweeps, not ticks, because the eager walk advanced once per
+	// sweep whatever the tick value was. Derived storage, never captured: a
+	// captured record is written already advanced.
+	nanoLag uint64
+
 	particles []stripParticle
 }
 
@@ -561,7 +582,7 @@ func (o *stripObject) removalVerdict(tick uint32) bool {
 // happen in the animation and spawn steps [R-STRIP-01 §3].
 func (o *stripObject) update(tick uint32, crt *rng.CRT, wind *world.Wind, gravityWord int32, ter *world.Terrain) {
 	if o.family == stripFamilyNano {
-		o.advanceNanoParticles(tick)
+		o.sweepNano(tick)
 	} else {
 		o.advanceParticles(tick, crt, wind, gravityWord, ter)
 		o.expireParticles(tick)
@@ -569,29 +590,106 @@ func (o *stripObject) update(tick uint32, crt *rng.CRT, wind *world.Wind, gravit
 	o.spawnGate(tick, crt)
 }
 
-// advanceNanoParticles is the nano family's advance and expiry in one walk of
-// the list. A nanolathe spray is most of a busy battle's sub-records, and the
-// two walks each read every one of them. The result is the two-pass one: a
-// sub-record's advance reads nothing but itself, and one that has expired is
-// dropped whether or not it was advanced first.
-func (o *stripObject) advanceNanoParticles(tick uint32) {
+// sweepNano is the nano family's advance and expiry for one sweep: advance
+// every sub-record, then drop those whose deadline has passed with stable
+// compaction [03 §5.5][R-STRIP-01 §2]. A nanolathe spray is most of a busy
+// battle's sub-records, so the advance is counted rather than walked
+// (nanoLag); the list is walked only on a sweep where a record expires, and
+// then it is brought up to date before the same compaction runs, so the
+// survivors and their order are the eager walk's.
+func (o *stripObject) sweepNano(tick uint32) {
+	if len(o.particles) == 0 {
+		return
+	}
+	o.nanoLag++
+	if !o.nanoExpiryKnown {
+		o.refreshNanoExpiry()
+	}
+	if o.nanoNextExpiry == 0 || tick <= o.nanoNextExpiry {
+		return
+	}
+	o.settleNano()
 	ps := o.particles
 	write := 0
+	next := uint32(0)
 	for read := range ps {
-		p := &ps[read]
-		p.advanceNano()
-		if p.expiry != 0 && tick > p.expiry {
+		e := ps[read].expiry
+		if e != 0 && tick > e {
 			continue
 		}
+		if e != 0 && (next == 0 || e < next) {
+			next = e
+		}
 		if write != read {
-			ps[write] = *p
+			ps[write] = ps[read]
 		}
 		write++
 	}
-	if write != len(ps) {
-		clear(ps[write:])
-		o.particles = ps[:write]
+	clear(ps[write:])
+	o.particles = ps[:write]
+	o.nanoNextExpiry = next
+}
+
+// refreshNanoExpiry recomputes nanoNextExpiry from the list.
+func (o *stripObject) refreshNanoExpiry() {
+	next := uint32(0)
+	for i := range o.particles {
+		if e := o.particles[i].expiry; e != 0 && (next == 0 || e < next) {
+			next = e
+		}
 	}
+	o.nanoNextExpiry, o.nanoExpiryKnown = next, true
+}
+
+// settleNano applies a nano container's pending sweeps to every stored
+// sub-record, leaving no lag. Only the simulation goroutine calls it.
+func (o *stripObject) settleNano() {
+	k := o.nanoLag
+	if k == 0 {
+		return
+	}
+	o.nanoLag = 0
+	steps, turn := nanoLagSteps(k)
+	for i := range o.particles {
+		p := &o.particles[i]
+		p.x, p.y, p.z, p.color = p.nanoAfter(steps, turn)
+	}
+}
+
+// nanoLagSteps returns what nanoAfter needs for k pending advances: k as a
+// position multiplier and (k-1) mod 7, the colour steps after the first.
+func nanoLagSteps(k uint64) (numeric.Fixed, uint8) {
+	return numeric.Fixed(int64(k)), uint8((k - 1) % 7)
+}
+
+// nanoAfter is the record's position and colour after k ≥ 1 applications of
+// advanceNano, given nanoLagSteps(k). The position is k additions of the
+// velocity; numeric.Fixed is a plain int64, so one multiply-add equals them,
+// wrapping included. The colour's first step takes any nibble into 1..7 and
+// every later one turns that 1..7 cycle by one.
+func (p *stripParticle) nanoAfter(steps numeric.Fixed, turn uint8) (x, y, z numeric.Fixed, color uint8) {
+	n := p.color&0x0F + 1
+	if n > 7 {
+		n = 1
+	}
+	n += turn
+	if n > 7 {
+		n -= 7
+	}
+	return p.x + steps*p.vx, p.y + steps*p.vy, p.z + steps*p.vz, 0xa0 | n
+}
+
+// nanoCurrent is sub-record i's position and colour as the eager walk would
+// hold them now: the stored values when nothing is pending, otherwise the
+// stored values advanced by the container's lag. It writes nothing, so the
+// publication workers and the capture may call it.
+func (o *stripObject) nanoCurrent(i int) (x, y, z numeric.Fixed, color uint8) {
+	p := &o.particles[i]
+	if o.nanoLag == 0 {
+		return p.x, p.y, p.z, p.color
+	}
+	steps, turn := nanoLagSteps(o.nanoLag)
+	return p.nanoAfter(steps, turn)
 }
 
 // advanceNano is one nano sub-record's tick: position advances by velocity;
@@ -873,6 +971,10 @@ func (o *stripObject) spawnGate(tick uint32, crt *rng.CRT) {
 func (o *stripObject) spawnOnce(tick uint32, crt *rng.CRT) {
 	switch o.family {
 	case stripFamilyNano:
+		// The records already in the list are brought up to date first, so
+		// every record in it shares one lag and the new ones, spawned after
+		// this sweep's advance, start with none (sweepNano).
+		o.settleNano()
 		// Five particles per spawn tick, six CRT draws per particle: three
 		// to pick a point in the source box, three in the target box, each
 		// as origin + rand()×extent/0x8000 [03 §5.5][R-STRIP-01 §3].
@@ -907,6 +1009,9 @@ func (o *stripObject) spawnOnce(tick uint32, crt *rng.CRT) {
 			p.vy = divByTicks(ty.Sub(sy), life)
 			p.vz = divByTicks(tz.Sub(sz), life)
 			o.particles = append(o.particles, p)
+			if o.nanoExpiryKnown && p.expiry != 0 && (o.nanoNextExpiry == 0 || p.expiry < o.nanoNextExpiry) {
+				o.nanoNextExpiry = p.expiry
+			}
 		}
 	case stripFamilySmoke, stripFamilyVentSteam:
 		// One puff per spawn; exactly one CRT draw [R-STRIP-01 §3]. The two
@@ -1206,12 +1311,14 @@ func (s *Session) appendStripNanoEmitterBoxes(srcMin, srcMax, dstMin, dstMax [3]
 	srcOrigin, srcExtent := narrowBox(srcMin, srcMax)
 	dstOrigin, dstExtent := narrowBox(dstMin, dstMax)
 	o := stripObject{
-		family:        stripFamilyNano,
-		particles:     s.strips.takeParticles(),
-		windowEnd:     tick + 1,
-		nextSpawn:     tick + 1,
-		spawnInterval: 1,
-		src:           srcOrigin, srcExtent: srcExtent,
+		family:    stripFamilyNano,
+		particles: s.strips.takeParticles(),
+		// The list starts empty, so no record has a deadline yet.
+		nanoExpiryKnown: true,
+		windowEnd:       tick + 1,
+		nextSpawn:       tick + 1,
+		spawnInterval:   1,
+		src:             srcOrigin, srcExtent: srcExtent,
 		dst: dstOrigin, dstExtent: dstExtent,
 	}
 	if len(ownerColor) != 0 {
@@ -1569,8 +1676,21 @@ func writeStripViews(objs []stripObject, strip int, tick uint32, out []frame.Str
 		// they are read once here rather than once per view.
 		ownerColor, ownerKnown, infected := o.nanoOwnerColor, o.nanoOwnerColorKnown, o.nanoInfected
 		fills := entry == ""
+		// A nano container's records may lag the sweep; each view is the
+		// record advanced by the lag, exactly as the eager walk stored it
+		// (sweepNano). Every other field a view takes is untouched by the
+		// advance. Nothing here writes the record.
+		lag := o.nanoLag
+		steps, turn := numeric.Fixed(0), uint8(0)
+		if lag != 0 {
+			steps, turn = nanoLagSteps(lag)
+		}
 		for i := range ps {
 			p := &ps[i]
+			x, y, z, color := p.x, p.y, p.z, p.color
+			if lag != 0 {
+				x, y, z, color = p.nanoAfter(steps, turn)
+			}
 			// The sprinkle and nanolathe families carry their own ramp byte
 			// as they age [R-STRIP-01 §1 strips 2/7][R-FX-01 §3][03 §5.5];
 			// the family default stands in only for a sub-record that
@@ -1578,8 +1698,8 @@ func writeStripViews(objs []stripObject, strip int, tick uint32, out []frame.Str
 			f := uint8(0)
 			if fills {
 				f = fill
-				if p.color != 0 {
-					f = p.color
+				if color != 0 {
+					f = color
 				}
 			}
 			// Ticks left before expireParticles removes this sub-record.
@@ -1611,7 +1731,7 @@ func writeStripViews(objs []stripObject, strip int, tick uint32, out []frame.Str
 			view.Frame = p.frame
 			view.ColorSequence = p.colorSequence
 			view.Remaining = remaining
-			view.X, view.Y, view.Z = p.x, p.y, p.z
+			view.X, view.Y, view.Z = x, y, z
 		}
 	}
 	return n

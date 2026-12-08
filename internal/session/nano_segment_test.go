@@ -104,9 +104,9 @@ func TestNanolathePublicationCopiesTheAuthoritativeParticles(t *testing.T) {
 	if got := len(first.Strips); got != nanoParticlesPerSpawnTick {
 		t.Fatalf("published %d nano particles on the construction tick, want %d", got, nanoParticlesPerSpawnTick)
 	}
-	particles := s.strips.strips[6][0].particles
 	for i, v := range first.Strips {
-		p := particles[i]
+		var p stripParticle
+		p.x, p.y, p.z, p.color = s.strips.strips[6][0].nanoCurrent(i)
 		if v.Strip != 6 || v.Family != frame.StripFamilyNano || v.X != p.x || v.Y != p.y || v.Z != p.z || v.Fill != p.color {
 			t.Fatalf("published particle %d = %+v, want the authoritative record at (%v,%v,%v) colour %#x", i, v, p.x, p.y, p.z, p.color)
 		}
@@ -131,9 +131,9 @@ func TestNanolathePublicationCopiesTheAuthoritativeParticles(t *testing.T) {
 	if got := len(second.Strips); got != 2*nanoParticlesPerSpawnTick {
 		t.Fatalf("published %d nano particles after five strip ticks, want %d", got, 2*nanoParticlesPerSpawnTick)
 	}
-	particles = s.strips.strips[6][0].particles
 	for i, v := range second.Strips {
-		p := particles[i]
+		var p stripParticle
+		p.x, p.y, p.z, p.color = s.strips.strips[6][0].nanoCurrent(i)
 		if v.Strip != 6 || v.Family != frame.StripFamilyNano || v.X != p.x || v.Y != p.y || v.Z != p.z || v.Fill != p.color {
 			t.Fatalf("final published particle %d = %+v, want the authoritative record at (%v,%v,%v) colour %#x", i, v, p.x, p.y, p.z, p.color)
 		}

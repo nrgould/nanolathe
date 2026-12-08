@@ -79,6 +79,9 @@ func TestCheckpointStripLifetimeOrderingAndExclusions(t *testing.T) {
 	s.particleFree = [][]stripParticle{{{x: 999}}}
 	o := &s.strips[2][0]
 	o.nanoOwnerColor, o.nanoOwnerColorKnown, o.nanoInfected, o.colorSel = 9, true, true, 5
+	// Derived nano storage: the earliest-expiry cache. (nanoLag is applied,
+	// not excluded; TestLazyNanoSweepMatchesEagerWalk locks it.)
+	o.nanoNextExpiry, o.nanoExpiryKnown = 3, true
 	o.nanoColorCursor = &s.nanoColorCursors[0]
 	p := &o.particles[0]
 	p.color, p.colorSample, p.colorSequence, p.reservedWord = 8, 9, 10, 11
