@@ -236,6 +236,11 @@ func checkpointSearch(search Search) (SearchConfig, Search, error) {
 		return SearchConfig{}, nil, nil
 	case *Session:
 		if s != nil {
+			if s.later.pending {
+				// A deferred setup runs in the batch round of the tick that
+				// opened it; no boundary a checkpoint sees holds one.
+				return SearchConfig{}, nil, errors.New("search setup still pending")
+			}
 			return s.cfg, nil, nil
 		}
 	case *straightenSearch:
@@ -428,6 +433,9 @@ func AppendSearchCheckpointSummary(search Search, out *checkpoint.Summary) error
 		case *Session:
 			if s == nil {
 				return pathCheckpointError("paths.search.summary", errors.New("typed-nil search"))
+			}
+			if s.later.pending {
+				return pathCheckpointError("paths.search.summary", errors.New("search setup still pending"))
 			}
 			nodes := 0
 			if s.ns != nil {

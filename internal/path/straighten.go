@@ -28,7 +28,9 @@ type StraightenKernel struct{}
 
 // NewSession opens a retail search for cfg behind the straightening pass.
 func (StraightenKernel) NewSession(cfg SearchConfig) Search {
-	return &straightenSearch{Search: NewSession(cfg), cfg: cfg}
+	inner := NewSession(cfg)
+	cfg.DeferSetup = false // the wrapped session owns the deferral
+	return &straightenSearch{Search: inner, cfg: cfg}
 }
 
 type straightenSearch struct {
@@ -43,6 +45,9 @@ type straightenSearch struct {
 // Popped includes one unit of work per cell the straightening probed, charged
 // against the player's share like a heap pop [04 §7.3].
 func (s *straightenSearch) Popped() int { return s.Search.Popped() + s.probes }
+
+// SetupPending forwards the wrapped search's deferred setup (SetupPending).
+func (s *straightenSearch) SetupPending() bool { return SetupPending(s.Search) }
 
 // Resume runs the retail search; on the slice it finishes, the route is
 // straightened before it is returned, so publication happens on exactly the

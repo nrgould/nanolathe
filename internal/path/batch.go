@@ -32,11 +32,13 @@ type batchProvider interface {
 	// once, and no search expands more than pops pops in one call.
 	PathBatch() (searches int, pops int32)
 	// OpenBatch readies a latched request's search on the simulation
-	// goroutine: request setup when it has no open search, nothing when it
-	// has. slot is the batch place the request holds, stable while it is
+	// goroutine: request opening when it has no open search, nothing when
+	// it has. slot is the batch place the request holds, stable while it is
 	// latched. It returns the search a round may resume, or nil with the
-	// finished result of a request that ended during setup; the WorkResult
-	// carries the setup work to charge either way.
+	// finished result of a request that ended while opening; the WorkResult
+	// carries the work to charge either way. A search whose setup ray it
+	// deferred (SetupPending) takes part in the next round whatever its
+	// budget, and the round runs the ray.
 	OpenBatch(r Request, scale int32, slot int) (Search, WorkResult)
 	// SettleBatch takes, on the simulation goroutine and in admission order,
 	// what one round's resume of the request's search reported. It answers
@@ -46,11 +48,16 @@ type batchProvider interface {
 
 // BatchSlice is one search's part of a round: the route, status and finish
 // its resume reported and the work it did (heap pops and kernel probes).
+// SetUp marks a round that ran the search's deferred setup ray, whose steps
+// and notification SetupSteps and Notified carry.
 type BatchSlice struct {
-	Points []Point
-	Status Status
-	Done   bool
-	Pops   int
+	Points     []Point
+	Status     Status
+	Done       bool
+	Pops       int
+	SetUp      bool
+	SetupSteps int
+	Notified   Status
 }
 
 // latchedSearch is one admitted request of a Modern batch.
@@ -69,6 +76,9 @@ type latchedSearch struct {
 	// set while a round is planned and cleared when it has run, so they are
 	// zero between calls.
 	budget, fromParked int32
+	// pending marks a search whose setup ray its opening deferred to the
+	// next round (SetupPending). It is false between calls.
+	pending bool
 }
 
 // latchedPlayer reports whether player owns a latched search.
@@ -237,8 +247,10 @@ func (s *Scheduler) planBatch(popCap int32, total int32) {
 // remains, opening each admitted request's search on the simulation
 // goroutine in admission order. Every charge is the retail admission loop's:
 // one per poll, and 100 plus the setup steps per admission
-// [04 R-PATH-01 §6]. A request that finishes during setup publishes at once,
-// as a retail admission does.
+// [04 R-PATH-01 §6]. A request that finishes while opening publishes at once,
+// as a retail admission does. A search whose setup ray its opening deferred
+// is charged that setup, and published if it finishes there, when the round
+// that walks the ray settles.
 func (s *Scheduler) admitBatch(tick uint32, bp batchProvider, maxSearches int, total int32, bound workBoundProvider, sweepStop bool) int32 {
 	for total > 0 && len(s.latched) < maxSearches {
 		if idle, ok := s.provider.(idleCandidateProvider); ok {
@@ -300,7 +312,7 @@ func (s *Scheduler) admitBatch(tick uint32, bp batchProvider, maxSearches int, t
 			continue
 		}
 		s.recordBatchTrace(req, work, tick)
-		s.latched = append(s.latched, latchedSearch{req: req, player: player, scale: scale, slot: slot})
+		s.latched = append(s.latched, latchedSearch{req: req, player: player, scale: scale, slot: slot, pending: SetupPending(search)})
 	}
 	return total
 }
@@ -316,7 +328,7 @@ func (s *Scheduler) runBatchRound(tick uint32, bp batchProvider, total int32) (i
 	round := &s.round
 	round.units = round.units[:0]
 	for i := range s.latched {
-		if s.latched[i].budget > 0 {
+		if s.latched[i].budget > 0 || s.latched[i].pending {
 			round.units = append(round.units, s.latched[i].req.Unit)
 		}
 	}
@@ -325,10 +337,14 @@ func (s *Scheduler) runBatchRound(tick uint32, bp batchProvider, total int32) (i
 	}
 	// Open (or find) each member's search on the simulation goroutine. A
 	// search that has to be set up again — its storage was dropped while it
-	// was latched — charges its setup as a retail continuation does.
+	// was latched — is opened again here, and its setup ray runs in the
+	// round and is charged at its settlement, as a retail continuation
+	// charges a setup. A search admitted with its setup deferred takes part
+	// whatever its budget, so no search is left waiting on its setup ray
+	// when the call ends.
 	for _, unit := range round.units {
 		i := s.latchedIndex(unit)
-		if i < 0 || s.latched[i].budget <= 0 {
+		if i < 0 || s.latched[i].budget <= 0 && !s.latched[i].pending {
 			continue
 		}
 		m := s.latched[i]
@@ -360,7 +376,8 @@ func (s *Scheduler) runBatchRound(tick uint32, bp batchProvider, total int32) (i
 			continue
 		}
 		m := s.latched[i]
-		work := bp.SettleBatch(m.req, m.scale, m.slot, BatchSlice{Points: it.points, Status: it.status, Done: it.done, Pops: it.pops})
+		s.latched[i].pending = false
+		work := bp.SettleBatch(m.req, m.scale, m.slot, BatchSlice{Points: it.points, Status: it.status, Done: it.done, Pops: it.pops, SetUp: it.pending, SetupSteps: it.setup, Notified: it.notified})
 		total = s.chargeBatch(m.player, int32(work.SetupSteps+work.Pops), total)
 		s.latched[i].spent += int32(it.pops)
 		s.recordBatchTrace(m.req, work, tick)

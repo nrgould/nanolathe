@@ -389,12 +389,22 @@ type SearchConfig struct {
 	// a cell, and nothing more. The setup ray reads passability only as
 	// open or closed [04 R-PATH-01 §5][04 R-PATH-01 §15], so a reader that
 	// stops once that much is decided walks exactly the ray PassableValue
-	// walks. It is read only by the setup ray, on the goroutine that opens
-	// the search, and the session drops it when setup ends; the bounds test
-	// stays the session's own. A caller that replaces PassableValue
-	// replaces or clears it.
+	// walks. It is read only by the setup ray, and the session drops it when
+	// setup ends; the bounds test stays the session's own. A caller that
+	// replaces PassableValue replaces or clears it.
 	RayOpen func(Cell) bool
 	Revise  func()
+	// DeferSetup leaves the setup ray and the seeding of the open set to the
+	// session's first Resume: opening runs the revision pass, stamps the
+	// goal cells and makes the setup tests that need no ray, and stops. The
+	// route, status, notification, setup steps and pops are the ones the
+	// same request opened without it produces against the same world; only
+	// when the ray reads that world moves. Nanolathe Modern parallel path
+	// batches set it so a batch round walks the ray on a worker
+	// (docs/DESIGN_MOVEMENT_PATH.md "Modern parallel path batches"). The
+	// session clears it once setup has run, and it is never saved: a
+	// session is set up at every boundary a checkpoint can see.
+	DeferSetup bool
 	// StartDir supplies the unit heading's quantized sector. Zero is north,
 	// retaining the pre-existing API's zero-value behavior [04 R-PATH-01 §4].
 	StartDir uint8
@@ -450,6 +460,18 @@ type Session struct {
 	// the heap is left empty for it, as open is for a retail search.
 	open     bucketQueue
 	expanded bool
+	// later holds what a session opened with DeferSetup keeps for the setup
+	// its first Resume runs. It is zero once setup has run.
+	later pendingSetup
+}
+
+// pendingSetup is the part of opening a deferred session has not yet run:
+// the ray's reader and the rectangle of the goal cells opening stamped.
+type pendingSetup struct {
+	pending    bool
+	open       func(Cell) bool
+	stamped    Rect
+	anyStamped bool
 }
 
 // NewSession opens a search for cfg and seeds it. A zero Scale means the
@@ -499,6 +521,8 @@ func (s *Session) Release() {
 	if s == nil {
 		return
 	}
+	// A deferred setup that never ran is dropped with the session.
+	s.later = pendingSetup{}
 	// Only a session that reached its node store took the storage; one that
 	// finished during setup leaves the workspace's rows where they are.
 	if ws := s.entries.ws; ws != nil && s.ns != nil {
@@ -518,6 +542,8 @@ func (s *Session) init() {
 	// world through it, and the session does not keep it.
 	open := s.cfg.RayOpen
 	s.cfg.RayOpen = nil
+	deferSetup := s.cfg.DeferSetup
+	s.cfg.DeferSetup = false
 	if s.cfg.Revise != nil {
 		s.cfg.Revise()
 	}
@@ -553,6 +579,32 @@ func (s *Session) init() {
 		s.done, s.resultStatus, s.notified = true, StatusRejected, StatusRejected
 		return
 	}
+	if deferSetup {
+		// Everything above writes the session's own storage or runs the
+		// caller's revision pass, and stays with the opening. The ray and
+		// the seeding below read the world and write only this session, so
+		// they may run later, on another goroutine.
+		s.later = pendingSetup{pending: true, open: open, stamped: stamped, anyStamped: anyStamped}
+		return
+	}
+	s.setup(open, stamped, anyStamped)
+}
+
+// SetupPending reports whether the session was opened with DeferSetup and
+// its first Resume has not yet run the setup ray.
+func (s *Session) SetupPending() bool { return s.later.pending }
+
+// finishSetup runs a deferred session's setup ray and seeding.
+func (s *Session) finishSetup() {
+	p := s.later
+	s.later = pendingSetup{}
+	s.setup(p.open, p.stamped, p.anyStamped)
+}
+
+// setup walks the setup ray toward the nearest goal cell and seeds the open
+// set with the start [04 R-PATH-01 §4]. It reads the world only through the
+// session's own callbacks and writes only the session.
+func (s *Session) setup(open func(Cell) bool, stamped Rect, anyStamped bool) {
 	startH := s.cfg.Goal.H(s.cfg.Start)
 	startScaled := ScaledHeuristic(startH, s.scale)
 	if s.haveNearest {
@@ -646,6 +698,11 @@ func (s *Session) IsDone() bool { return s.done }
 // finishing returns false and keeps its state for the next call, which is how
 // the scheduler spreads one search over several ticks [04 §7.3].
 func (s *Session) Resume(budget int) ([]Point, Status, bool) {
+	if s.later.pending {
+		// A deferred session's setup is part of its first resume, whatever
+		// the budget; a search that finishes during setup reports it here.
+		s.finishSetup()
+	}
 	if s.done {
 		return s.resultPoints, s.resultStatus, true
 	}

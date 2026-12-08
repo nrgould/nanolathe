@@ -38,6 +38,11 @@ type batchItem struct {
 	status Status
 	done   bool
 	pops   int
+	// pending marks a search whose deferred setup ray this round runs;
+	// setup and notified are what that setup reported.
+	pending  bool
+	setup    int
+	notified Status
 }
 
 // batchRound is one round's work. It is the scheduler's scratch, reused from
@@ -68,7 +73,7 @@ func (r *batchRound) reset() {
 // add appends a search to the round. Its work so far is read now, on the
 // simulation goroutine, so the round reports only what it adds.
 func (r *batchRound) add(unit pool.Handle, search Search, budget int) {
-	r.items = append(r.items, batchItem{unit: unit, search: search, budget: budget, before: search.Popped()})
+	r.items = append(r.items, batchItem{unit: unit, search: search, budget: budget, before: search.Popped(), pending: SetupPending(search)})
 }
 
 // release drops the round's references to searches and routes, which the
@@ -98,6 +103,9 @@ func (r *batchRound) work() {
 		it := &r.items[i]
 		it.points, it.status, it.done = it.search.Resume(it.budget)
 		it.pops = it.search.Popped() - it.before
+		if it.pending {
+			it.setup, it.notified = it.search.SetupSteps(), it.search.Notified()
+		}
 	}
 }
 

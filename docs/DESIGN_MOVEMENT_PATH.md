@@ -2922,9 +2922,15 @@ replenish are unchanged. A call runs at most two rounds, each in these steps:
    steps per admission, positive credit to admit, idle-run batching and the
    futile-sweep stop. Each admitted request is opened on the simulation
    goroutine, in admission order: the class-layer revision pass, the
-   passability view, the pilots and the setup ray all run there, before any
-   round expands it. A request that finishes during setup publishes at once,
-   as a retail admission does. A request admitted for a unit whose earlier
+   passability view and the pilots run there — everything in the opening
+   that writes state another search or the simulation reads. The setup ray,
+   which only reads, is deferred to the round
+   (`path.SearchConfig.DeferSetup`), so admission charges the poll and the
+   100 and the setup steps are charged at the round's settlement. A request
+   that finishes while opening — a missing goal, a start the goal already
+   satisfies, a start out of bounds — publishes at once, as a retail
+   admission does; one that finishes during its setup ray publishes at the
+   round's settlement. A request admitted for a unit whose earlier
    request is still latched replaces it, and a budget the earlier one was
    handed returns to the round. When the futile-sweep stop ends a player's
    polling, the rest of its balance leaves the total as before but is parked
@@ -2934,14 +2940,19 @@ replenish are unchanged. A call runs at most two rounds, each in these steps:
 3. *Budgets of the admitted.* Each search admitted now, and any latched one
    left without a budget in step 1, is handed its budget the same way, in
    admission order, from what is left.
-4. *The round.* Every search with a budget is opened (or found) on the
+4. *The round.* Every search with a budget, and every search whose setup
+   ray is still deferred whatever its budget, is opened (or found) on the
    simulation goroutine in admission order; one whose storage was dropped
-   while it was latched is set up again and charged its setup, and one that
-   finishes there publishes at once. A member whose request a publication
-   cancelled meanwhile is left out. The rest resume concurrently, each on
-   its own storage, and the simulation goroutine waits for all of them.
-5. *Settlement.* On the simulation goroutine, in admission order, each
-   search's work is counted (lab statistics and the
+   while it was latched is opened again with its setup ray deferred, and one
+   that finishes while opening publishes at once. A member whose request a
+   publication cancelled meanwhile is left out. The rest resume
+   concurrently, each on its own storage — a deferred setup ray first, then
+   the expansion — and the simulation goroutine waits for all of them. No
+   call ends with a setup ray deferred.
+5. *Settlement.* On the simulation goroutine, in admission order, a setup
+   ray the round walked reports its setup notification to the goal's order
+   (as opening reports it under Strict), each search's work and setup steps
+   are counted (lab statistics and the
    [busy weight](#modern-search-weight)'s tick work), a finished search's
    storage is dropped, a search under
    [routes through friends](#modern-routes-through-friends) that found

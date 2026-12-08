@@ -68,3 +68,11 @@ type RetailKernel struct{}
 
 // NewSession opens and seeds a retail search for cfg.
 func (RetailKernel) NewSession(cfg SearchConfig) Search { return NewSession(cfg) }
+
+// SetupPending reports whether search was opened with
+// SearchConfig.DeferSetup and has not yet run its setup ray. A search that
+// cannot defer its setup never reports it pending.
+func SetupPending(search Search) bool {
+	d, ok := search.(interface{ SetupPending() bool })
+	return ok && d.SetupPending()
+}

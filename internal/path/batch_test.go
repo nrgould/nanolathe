@@ -44,6 +44,11 @@ type batchProviderFixture struct {
 	created  int
 	opens    []pool.Handle
 	settles  []pool.Handle
+	// deferSetup opens every search with SearchConfig.DeferSetup, as the
+	// Modern movement provider does; setUp counts the settled slices that
+	// ran a deferred setup and setupCharged the steps they reported.
+	deferSetup          bool
+	setUp, setupCharged int
 }
 
 func newBatchProviderFixture(searches int, pops int32) *batchProviderFixture {
@@ -69,7 +74,7 @@ func (p *batchProviderFixture) open(r Request) *Session {
 		return s
 	}
 	s := NewSession(SearchConfig{Start: r.Start, Goal: r.Goal, Scale: 65536, HasBounds: true,
-		Bounds: Rect{Max: Cell{X: p.grid.w - 1, Z: p.grid.h - 1}}, PassableValue: p.grid.passable})
+		Bounds: Rect{Max: Cell{X: p.grid.w - 1, Z: p.grid.h - 1}}, PassableValue: p.grid.passable, DeferSetup: p.deferSetup})
 	p.sessions[r.Unit] = s
 	p.created++
 	return s
@@ -111,10 +116,17 @@ func (p *batchProviderFixture) OpenBatch(r Request, _ int32, _ int) (Search, Wor
 
 func (p *batchProviderFixture) SettleBatch(r Request, _ int32, _ int, slice BatchSlice) WorkResult {
 	p.settles = append(p.settles, r.Unit)
+	if slice.SetUp {
+		p.setUp++
+		p.setupCharged += slice.SetupSteps
+		if s := p.sessions[r.Unit]; s == nil || s.SetupSteps() != slice.SetupSteps || s.Notified() != slice.Notified {
+			panic("a settled setup does not match its search")
+		}
+	}
 	if slice.Done {
 		delete(p.sessions, r.Unit)
 	}
-	return WorkResult{Points: slice.Points, Status: slice.Status, Done: slice.Done, Pops: slice.Pops}
+	return WorkResult{Points: slice.Points, Status: slice.Status, Done: slice.Done, SetupSteps: slice.SetupSteps, Pops: slice.Pops}
 }
 
 // retailOnly hides the batch boundary, as a Strict 3.1 provider does.
@@ -410,5 +422,64 @@ func TestPathBatchCancelAndSwitches(t *testing.T) {
 	s.Tick(401)
 	if s.active != nil || len(s.latched) == 0 || s.latched[0].req.Unit != 4 {
 		t.Fatalf("the active request did not become the first latched search: %+v", s.latched)
+	}
+}
+
+// A search opened with its setup deferred walks its setup ray in the round
+// of the call that admitted it, whatever budget it was handed, so no call
+// ends with a setup pending; the setup is settled and charged exactly once,
+// and every request publishes the route the same search set up at its
+// opening publishes against the same world.
+func TestPathBatchDeferredSetupRunsInTheRound(t *testing.T) {
+	routes := func(deferSetup bool, allowance int) (map[pool.Handle][]Point, *batchProviderFixture) {
+		p := newBatchProviderFixture(4, 4096)
+		p.deferSetup = deferSetup
+		var published []batchPublication
+		var tick uint32
+		s := NewScheduler(p.search, func(r Request, points []Point, status Status) {
+			published = append(published, batchPublication{Tick: tick, Unit: r.Unit, Points: append([]Point(nil), points...), Status: status})
+		})
+		s.SetCandidateProvider(p)
+		s.SetStepAllowance(allowance)
+		for i := 0; i < 12; i++ {
+			player := i & 1
+			start, goal := Cell{X: int32(1 + i), Z: int32(2 + 3*i)}, PointGoal(Cell{X: int32(60 - 2*i), Z: int32(45 - 3*i)}, 0)
+			if player == 1 {
+				start, goal = Cell{X: int32(62 - i), Z: int32(1 + 3*i)}, PointGoal(Cell{X: int32(3 + i), Z: int32(40 - 2*i)}, 0)
+			}
+			p.queue[player] = append(p.queue[player], Request{Unit: pool.Handle(10 + i), Player: uint8(player), Start: start, Goal: goal, Activation: uint64(i + 1)})
+		}
+		for tick = 1; tick <= 400 && len(published) < 12; tick++ {
+			s.Tick(tick)
+			for i := range s.latched {
+				if SetupPending(p.sessions[s.latched[i].req.Unit]) || s.latched[i].pending {
+					t.Fatalf("call %d ended with the setup of unit %d pending", tick, s.latched[i].req.Unit)
+				}
+			}
+		}
+		out := map[pool.Handle][]Point{}
+		for _, pub := range published {
+			if _, twice := out[pub.Unit]; twice {
+				t.Fatalf("unit %d published twice", pub.Unit)
+			}
+			out[pub.Unit] = pub.Points
+		}
+		if len(out) != 12 {
+			t.Fatalf("published %d of 12 requests", len(out))
+		}
+		return out, p
+	}
+	for _, allowance := range []int{150, 1333, 66650} {
+		eager, _ := routes(false, allowance)
+		deferred, p := routes(true, allowance)
+		if !reflect.DeepEqual(eager, deferred) {
+			t.Fatalf("allowance %d: deferred setup published other routes than setup at opening", allowance)
+		}
+		if p.setUp != p.created {
+			t.Fatalf("allowance %d: %d setups settled for %d searches opened", allowance, p.setUp, p.created)
+		}
+		if p.setupCharged == 0 {
+			t.Fatalf("allowance %d: no setup work was charged", allowance)
+		}
 	}
 }
