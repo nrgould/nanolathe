@@ -355,11 +355,15 @@ INVARIANTS I1 "Parallel simulation exception". `publish_units.go` holds the
 one per-unit body every executor runs; `publish_parallel.go` holds the
 channel. The frame is the inline build's, byte for byte:
 
-* Everything order-dependent is decided on the calling goroutine before a
-  worker starts: the live list in pool-slot order, each unit's presentation
-  identity in that order, which units publish an order queue (a queue with a
-  record in either segment), and therefore every element's index. The Community
-  reload-name table, built on first use, is built there too.
+* Everything order-dependent is decided on the calling goroutine before any
+  executor builds the chunk it concerns: the live list in pool-slot order,
+  each unit's presentation identity in that order, which units publish an
+  order queue (a queue with a record in either segment), and therefore every
+  element's index. The workers start first and follow that plan chunk by
+  chunk: the calling goroutine releases a chunk with an atomic store once its
+  identities, queue flags and first queue index are written, and an executor
+  waits for the release before building it. The Community reload-name table,
+  built on first use, is built on the calling goroutine too.
 * The list is cut into 32-unit chunks, a function of the unit count alone.
   Executors claim chunks from one counter; a chunk writes only its own units'
   view, contact and queue elements, at their final indices, reusing the
@@ -376,8 +380,10 @@ channel. The frame is the inline build's, byte for byte:
   the calling goroutine after the join; an earlier panic still joins the
   workers before the slot can be written again.
 
-At most four workers start, a fixed count; fewer than 128 live units build
-inline through the same chunk loop. On a host with one processor the workers
+At most eight workers start, a fixed count; fewer than 128 live units build
+inline through the same chunk loop. Four measured best on HugeBattle's 754
+units; at about 4,400 live units eight shortened the publication from about
+1.4 to 0.9 ms per tick and twelve were slower than eight. On a host with one processor the workers
 interleave on it and produce the same frame. A fast-tier fixture and a retail
 busy battle publish one committed tick inline and with workers and compare
 every exported field (`publish_parallel_test.go`,
