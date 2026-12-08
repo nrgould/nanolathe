@@ -412,6 +412,22 @@ func (t *Terrain) LOSHeightWord(vx, vz int32) (low, high uint8) {
 	return uint8(word), uint8(word >> 8)
 }
 
+// LOSHeightWords returns the grid LOSHeightWord reads and its dimensions, for
+// a caller that reads many cells: cell (vx, vz) inside the dimensions is
+// words[vz*w+vx], low aggregate in the low byte and high aggregate in the
+// high byte. It returns nil when LOSHeightWord answers zero for every cell.
+// The grid is built once at load and must not be written.
+func (t *Terrain) LOSHeightWords() (words []uint16, w, h int32) {
+	if t == nil || t.Plot == nil || t.CellW <= 0 || t.CellH <= 0 {
+		return nil, 0, 0
+	}
+	w, h = t.CellW/2, t.CellH/2
+	if w <= 0 || h <= 0 || t.losBuildCount == 0 || len(t.losWords) != int(w*h) {
+		return nil, 0, 0
+	}
+	return t.losWords, w, h
+}
+
 // LOSHeightBuildCount reports how many times the map-load LOS builder ran.
 // It is primarily a conformance seam for world bootstrap tests.
 func (t *Terrain) LOSHeightBuildCount() int {

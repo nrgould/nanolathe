@@ -35,13 +35,16 @@ type Service struct {
 	Rules     Rules
 	Community CommunityState
 
-	terrain   *world.Terrain
-	mode      Mode
-	W, H      int32
-	wordMask  []uint16
-	byteGrids [10][]uint8
-	fog       FogCache
-	local     PlayerID
+	terrain *world.Terrain
+	mode    Mode
+	W, H    int32
+	// cellScratch is one raster's cell list while a publication that keeps
+	// no removal record writes it (publish.go).
+	cellScratch []int32
+	wordMask    []uint16
+	byteGrids   [10][]uint8
+	fog         FogCache
+	local       PlayerID
 	// team is each owner's vision team as player bits; zero means the owner
 	// alone. Only Survival, online skirmish teams and a single-player
 	// skirmish's teams under Allied Sight set it (SetVisionTeam).
@@ -391,6 +394,34 @@ func (s *Service) setWordBit(idx int, owner PlayerID) bool {
 	return true
 }
 
+// setWordBits is setWordBit over cells, in order, with the owner's bits
+// resolved once: they are the same for every cell of a raster.
+func (s *Service) setWordBits(cells []int32, owner PlayerID) bool {
+	if !validPlayer(owner) {
+		return false
+	}
+	bit := s.visionBits(owner)
+	localBit := cellBit(s.local)
+	words := s.wordMask
+	changed := false
+	for _, c := range cells {
+		idx := int(c)
+		if idx < 0 || idx >= len(words) {
+			continue
+		}
+		w := words[idx]
+		if w&bit == bit {
+			continue
+		}
+		if bit&^w&localBit != 0 {
+			s.markFogInput(idx)
+		}
+		words[idx] = w | bit
+		changed = true
+	}
+	return changed
+}
+
 // markFogInput records that cell idx's fog input may have changed: the local
 // player's byte crossed zero or its history bit was set. Only the local
 // player's grids feed the fog (fogSource), so other owners' writes mark
@@ -533,6 +564,84 @@ func (s *Service) decOwnByteGrid(idx int, owner PlayerID, saturates bool) bool {
 		s.markFogInput(idx)
 	}
 	return true
+}
+
+// stepByteGrids is incByteGrid (up) or decByteGrid over cells, in order, with
+// what those resolve for every cell resolved once: which players' grids the
+// owner's coverage reaches — its own, or every member of its vision team,
+// ascending — and each one's rows. A raster is hundreds of cells and the
+// answer is the same for all of them. Each grid sees the same steps in the
+// same order as a cell-by-cell walk gives it; the grids are independent, so
+// visiting them one after another instead of cell by cell changes nothing.
+func (s *Service) stepByteGrids(cells []int32, owner PlayerID, saturates, up bool) bool {
+	if len(cells) == 0 {
+		return false
+	}
+	members := cellBit(owner)
+	if validPlayer(owner) && s.team[owner] != 0 {
+		members = s.team[owner]
+	}
+	changed := false
+	for p := PlayerID(0); p < 10; p++ {
+		if members&cellBit(p) == 0 || s.byteGrids[p] == nil {
+			continue
+		}
+		row := s.byteGrids[p]
+		local := p == s.local
+		if saturates {
+			var wide []uint64
+			for _, c := range cells {
+				idx := int(c)
+				if idx < 0 || idx >= len(row) {
+					continue
+				}
+				if wide == nil {
+					// Resolved at the first cell that writes, as the
+					// cell-by-cell walk resolves it.
+					wide = s.wideRow(p)
+				}
+				if up {
+					wide[idx]++
+				} else if wide[idx] > 0 {
+					wide[idx]--
+				}
+				count := min(wide[idx], 255)
+				if local && (row[idx] == 0) != (count == 0) {
+					s.markFogInput(idx)
+				}
+				row[idx] = uint8(count)
+				changed = true
+			}
+			continue
+		}
+		// Retail's plain u8 wrap [03 §3.1]. A retail step retires any
+		// retained wide row, at the first cell that writes.
+		for _, c := range cells {
+			idx := int(c)
+			if idx < 0 || idx >= len(row) {
+				continue
+			}
+			if s.wide[p] != nil {
+				s.wide[p] = nil
+			}
+			b := row[idx]
+			if up {
+				row[idx] = b + 1
+				// 0 becomes 1 and 255 wraps to 0: both cross zero.
+				if local && (b == 0 || b == 0xff) {
+					s.markFogInput(idx)
+				}
+			} else {
+				row[idx] = b - 1
+				// 1 becomes 0 and 0 wraps to 255: both cross zero.
+				if local && b <= 1 {
+					s.markFogInput(idx)
+				}
+			}
+			changed = true
+		}
+	}
+	return changed
 }
 
 // RebuildAll is the restore seam's store wipe: it refills both stores per C7 and

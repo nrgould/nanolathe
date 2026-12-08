@@ -18,32 +18,38 @@ func (s *Service) publish(owner PlayerID, cx, cz int32, heightByte uint8, radius
 	if s == nil || !validPlayer(owner) || s.wordMask == nil || s.W == 0 || s.H == 0 {
 		return nil
 	}
-	changed := false
-	saturates := s.mode.CurrentEnabled() && s.coverageSaturates()
-	visit := func(idx int) {
-		// Disabled stores are prefilled by rebuild and are not publication
-		// targets. This also makes the dirty result describe the selected mode.
-		if s.mode.HistoryEnabled() {
-			changed = s.setWordBit(idx, owner) || changed
-		}
-		if s.mode.CurrentEnabled() {
-			changed = s.incByteGrid(idx, owner, saturates) || changed
-		}
-		if record != nil {
-			record = append(record, int32(idx))
-		}
+	// Both rasters read only authored data fixed for the battle
+	// (removalRecord), so the cells are collected first and the grids written
+	// afterwards, in visit order: the same writes in the same order as
+	// writing each cell as it is visited.
+	cells := record
+	if cells == nil {
+		cells = s.cellScratch[:0]
 	}
 	if s.mode&ModeTerrainRay != 0 {
-		s.walkTerrainRay(cx, cz, heightByte, radius, visit)
+		cells = s.appendTerrainRayCells(cells, cx, cz, heightByte, radius)
 	} else {
-		s.walkSpriteMask(cx, cz, radius, visit)
+		s.walkSpriteMask(cx, cz, radius, func(idx int) { cells = append(cells, int32(idx)) })
+	}
+	changed := false
+	// Disabled stores are prefilled by rebuild and are not publication
+	// targets. This also makes the dirty result describe the selected mode.
+	if s.mode.HistoryEnabled() {
+		changed = s.setWordBits(cells, owner)
+	}
+	if s.mode.CurrentEnabled() {
+		changed = s.stepByteGrids(cells, owner, s.coverageSaturates(), true) || changed
 	}
 	// Only a LOCAL player's cell change clears the fog-cache-valid bit and wakes
 	// the composer; remote players' changes dirty nothing [03 §3.2] C15.
 	if s.localSide(owner) && changed {
 		s.invalidatePresentation()
 	}
-	return record
+	if record == nil {
+		s.cellScratch = cells[:0]
+		return nil
+	}
+	return cells
 }
 
 // Unpublish removes an observer's contribution from the byte refcount. The word
@@ -107,11 +113,8 @@ func (s *Service) unpublishRecorded(owner PlayerID, cells []int32) bool {
 		return false
 	}
 	changed := false
-	saturates := s.mode.CurrentEnabled() && s.coverageSaturates()
 	if s.mode.CurrentEnabled() {
-		for _, idx := range cells {
-			changed = s.decByteGrid(int(idx), owner, saturates) || changed
-		}
+		changed = s.stepByteGrids(cells, owner, s.coverageSaturates(), false)
 	}
 	if s.localSide(owner) && changed {
 		s.invalidatePresentation()
@@ -233,12 +236,24 @@ func (s *Service) walkSpriteMask(cx, cz, radius int32, visit func(idx int)) {
 // comparison against the same retained pair, and only then does the pair become
 // that high-byte difference and step distance.
 func (s *Service) walkTerrainRay(cx, cz int32, heightByte uint8, radius int32, visit func(idx int)) {
+	// The walk reads only load-time data, so visiting after it has finished
+	// is visiting as it goes.
+	cells := s.appendTerrainRayCells(s.cellScratch[:0], cx, cz, heightByte, radius)
+	for _, idx := range cells {
+		visit(int(idx))
+	}
+	s.cellScratch = cells[:0]
+}
+
+// appendTerrainRayCells appends, in visit order, every cell walkTerrainRay
+// visits for these inputs.
+func (s *Service) appendTerrainRayCells(cells []int32, cx, cz int32, heightByte uint8, radius int32) []int32 {
 	if s.terrain == nil {
-		return
+		return cells
 	}
 	g := s.rayTableIndex(radius)
 	if g < 0 {
-		return
+		return cells
 	}
 	// Group g reads slot g-1, which the loader filled from the section named
 	// TABLE g, so group g walks TABLE g and covers exactly g cells — the same
@@ -264,34 +279,44 @@ func (s *Service) walkTerrainRay(cx, cz int32, heightByte uint8, radius int32, v
 	// Origin admitted unconditionally when the selected authored table exists
 	// [C5]. A missing table is an absent asset, not a synthetic one.
 	if uint32(cx) < uint32(s.W) && uint32(cz) < uint32(s.H) {
-		visit(int(cz*s.W + cx))
+		cells = append(cells, cz*s.W+cx)
 	}
+	// The LOS words, read in place: a cell outside them, or an unbuilt grid,
+	// reads as the zero word LOSHeightWord answers there.
+	words, wordsW, wordsH := s.terrain.LOSHeightWords()
+	gridW, gridH := uint32(s.W), uint32(s.H)
+	height := int32(heightByte)
 	for _, spoke := range spokes {
 		retainedNum, retainedDen := int32(-1), int32(0)
-		for _, step := range spoke {
+		for i := range spoke {
+			step := &spoke[i]
 			gx, gz := cx+step.dx, cz+step.dz
 			// Skip out-of-map points before any terrain read [03 R-VIS-01 §3].
 			// Later authored points can re-enter; their original ordinal remains
 			// the denominator even when intervening points were skipped.
-			if uint32(gx) >= uint32(s.W) || uint32(gz) >= uint32(s.H) {
+			if uint32(gx) >= gridW || uint32(gz) >= gridH {
 				continue
 			}
-			lo, hi := s.terrain.LOSHeightWord(gx, gz)
-			candidateDiff := int32(lo) - int32(heightByte)
+			var word uint16
+			if gx < wordsW && gz < wordsH {
+				word = words[gz*wordsW+gx]
+			}
+			candidateDiff := int32(uint8(word)) - height
 			// Strictly greater; an exact tie never admits [C5]. With the
 			// retained pair still (-1, 0) the right side is zero and the left
 			// is negative, so the first candidate on each spoke admits.
 			if int64(retainedNum)*int64(step.dist) >= int64(candidateDiff)*int64(retainedDen) {
 				continue
 			}
-			visit(int(gz*s.W + gx))
+			cells = append(cells, gz*s.W+gx)
 			// The high byte gates the horizon UPDATE, not the admission [C5].
-			highDiff := int32(hi) - int32(heightByte)
+			highDiff := int32(uint8(word>>8)) - height
 			if int64(retainedNum)*int64(step.dist) < int64(highDiff)*int64(retainedDen) {
 				retainedNum, retainedDen = highDiff, step.dist
 			}
 		}
 	}
+	return cells
 }
 
 // Refresh is the throttled per-observer entry point [03 §3.2] C6.
@@ -329,7 +354,6 @@ func (s *Service) Refresh(id ObserverID, ob Observer) {
 	}
 
 	old, had := s.footprints[id]
-	record := s.removalRecords[id]
 	if had {
 		moved := old.owner != ob.Owner || old.storedCX != storedCX || old.storedCZ != storedCZ
 		changed := old.storedByte != storedByte
@@ -343,9 +367,11 @@ func (s *Service) Refresh(id ObserverID, ob Observer) {
 		if !moved && !changed {
 			return // throttled even when no active contribution remains [C6]
 		}
-		if old.live {
-			s.removeFootprint(old, record)
-		}
+	}
+	// Read only past the throttle: most observers stop there on most ticks.
+	record := s.removalRecords[id]
+	if had && old.live {
+		s.removeFootprint(old, record)
 	}
 
 	next := footprint{
