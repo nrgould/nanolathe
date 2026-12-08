@@ -283,7 +283,7 @@ func writeMovementRepairLanding(e *checkpoint.Encoder, c *CheckpointContext, s *
 	m.unit("unit", v.unit)
 }
 
-// arriveRow fields: bestAt, bestD, exchanges, fx, fz, member, nextCheck, node, place, seen, stood, stoodAt, stoodX, stoodZ, x, z.
+// arriveRow fields: bestAt, bestD, exchanges, fx, fz, member, nextCheck, node, place, sealedNext, sealedWait, seen, stood, stoodAt, stoodX, stoodZ, x, z.
 // DESIGN_MULTIPLAYER §16.3.5–§16.3.6; all values are read directly.
 func writeMovementArriveRow(e *checkpoint.Encoder, c *CheckpointContext, s *System, v *arriveRow, p string) {
 	m := movementCheckpointRecord{e, c, s, p}
@@ -296,6 +296,8 @@ func writeMovementArriveRow(e *checkpoint.Encoder, c *CheckpointContext, s *Syst
 	m.u32("nextCheck", v.nextCheck)
 	m.order("node", v.node)
 	m.cell("place", v.place)
+	m.u32("sealedNext", v.sealedNext)
+	m.u32("sealedWait", v.sealedWait)
 	m.order("seen", v.seen)
 	m.boolean("stood", v.stood)
 	m.u32("stoodAt", v.stoodAt)

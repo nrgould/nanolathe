@@ -38,13 +38,13 @@ func TestMovementCheckpointClaimPilotVector(t *testing.T) {
 }
 
 func TestMovementCheckpointArrivalPilotVector(t *testing.T) {
-	st := &arriveState{claim: []uint32{1}, gen: 2, moveGround: 3, resv: []pool.Handle{4}, standby: 5, rows: []arriveRow{{bestAt: 6, bestD: -7, exchanges: 8, fx: 9, fz: 10, member: 11, nextCheck: 12, place: Cell{X: -13, Z: 14}, stood: true, stoodAt: 15, stoodX: 16, stoodZ: -17, x: 18, z: -19}}}
+	st := &arriveState{claim: []uint32{1}, gen: 2, moveGround: 3, resv: []pool.Handle{4}, standby: 5, rows: []arriveRow{{bestAt: 6, bestD: -7, exchanges: 8, fx: 9, fz: 10, member: 11, nextCheck: 12, place: Cell{X: -13, Z: 14}, sealedNext: 20, sealedWait: 21, stood: true, stoodAt: 15, stoodX: 16, stoodZ: -17, x: 18, z: -19}}}
 	s := &System{PilotState: st}
 	c := movementCheckpointContext()
 	collectMovementCheckpoint(t, s, c)
 	got := movementCheckpointWrite(t, func(e *checkpoint.Encoder) { writeMovementPilot(e, c, s, st, "arrival") })
 	want := movementCheckpointVector(t, uint8(3), uint32(1), uint32(1), uint32(2), uint8(3), uint32(1), uint32(4), uint32(1),
-		uint32(6), int64(-7), uint8(8), int32(9), int32(10), uint32(11), uint32(12), uint16(3), uint32(0), int32(-13), int32(14), uint16(3), uint32(0), uint8(1), uint32(15), int32(16), int32(-17), int64(18), int64(-19), uint8(5))
+		uint32(6), int64(-7), uint8(8), int32(9), int32(10), uint32(11), uint32(12), uint16(3), uint32(0), int32(-13), int32(14), uint32(20), uint32(21), uint16(3), uint32(0), uint8(1), uint32(15), int32(16), int32(-17), int64(18), int64(-19), uint8(5))
 	if !bytes.Equal(got, want) {
 		t.Fatalf("arrival pilot\ngot  %x\nwant %x", got, want)
 	}
