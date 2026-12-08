@@ -85,20 +85,54 @@ func (r *ModernRules) selectPatrolWork(u *units.Unit, n *Node, tick uint32) bool
 	if !unitWork && !featureWork {
 		return false
 	}
+	best := modernPatrolBest(b, q, u, n, unitWork, featureWork, resources, hasResources)
+	if !best.found {
+		return false
+	}
+	if best.unit != nil {
+		work := NewNodeForOrder(best.id, best.unit.Handle, best.unit.X, best.unit.Y, best.unit.Z, tick, u.Handle, false)
+		work.workFactory = modernPatrolFactoryOf(u, best.unit)
+		modernBorrowWork(u, n, work)
+		return true
+	}
+	id := rowReclaim
+	if u.Def.CanFly {
+		id = rowVTOLReclaim
+	}
+	modernBorrowWork(u, n, NewNodeForOrder(id, 0, best.feature.X, best.feature.Y, best.feature.Z, tick, u.Handle, false))
+	return true
+}
+
+// modernPatrolBest is the selection's pick. It borrows nothing; selectPatrolWork
+// installs the job.
+func modernPatrolBest(b *QueueBinding, q *Queue, u *units.Unit, n *Node, unitWork, featureWork bool, resources ResourceView, hasResources bool) modernPatrolPick {
 	repairEnergy := hasResources && patrolResourceAtLeastTwenty(resources.Stock[1], resources.Capacity[1])
 	s := newModernPatrolScore(q, u, n)
 	var candidates []*units.Unit
-	var claims modernPatrolClaims
-	b.ForEachUnit(func(h pool.Handle, other *units.Unit) bool {
-		if other == nil || !other.Alive {
+	if unitWork {
+		b.ForEachUnit(func(h pool.Handle, other *units.Unit) bool {
+			if other != nil && other.Alive && s.admitsUnit(b, h, other, repairEnergy) {
+				candidates = append(candidates, other)
+			}
 			return scanNext
-		}
-		claims.observe(b, u, other, unitWork, featureWork)
-		if unitWork && s.admitsUnit(b, h, other, repairEnergy) {
-			candidates = append(candidates, other)
-		}
-		return scanNext
-	})
+		})
+	}
+	// Claims only raise a unit candidate's score and bar a feature that
+	// passes every other test, and both are counts or memberships that do
+	// not depend on visiting order. Without such a unit or feature they
+	// cannot change the pick, so the walk that reads every other unit's
+	// running record runs only when one exists. Every read is pure.
+	unitClaims := len(candidates) != 0
+	featureClaims := featureWork && modernPatrolFeature(b, &s, resources, nil, true).found
+	var claims modernPatrolClaims
+	if unitClaims || featureClaims {
+		b.ForEachUnit(func(_ pool.Handle, other *units.Unit) bool {
+			if other != nil && other.Alive {
+				claims.observe(b, u, other, unitClaims, featureClaims)
+			}
+			return scanNext
+		})
+	}
 	// A helper only raises a score and leaves its tie-breaks alone, and a
 	// candidate whose command code 8 does not resolve is never picked, so
 	// both are settled only for a candidate that could still win. The pick is
@@ -129,25 +163,11 @@ func (r *ModernRules) selectPatrolWork(u *units.Unit, n *Node, tick uint32) bool
 			best = feature
 		}
 	}
-	if !best.found {
-		return false
-	}
-	if best.unit != nil {
-		work := NewNodeForOrder(best.id, best.unit.Handle, best.unit.X, best.unit.Y, best.unit.Z, tick, u.Handle, false)
-		work.workFactory = modernPatrolFactoryOf(u, best.unit)
-		modernBorrowWork(u, n, work)
-		return true
-	}
-	id := rowReclaim
-	if u.Def.CanFly {
-		id = rowVTOLReclaim
-	}
-	modernBorrowWork(u, n, NewNodeForOrder(id, 0, best.feature.X, best.feature.Y, best.feature.Z, tick, u.Handle, false))
-	return true
+	return best
 }
 
 // modernPatrolClaims is derived from other friendly units' current queue
-// heads during the selection's one unit-pool walk; nothing stores a claim.
+// heads during the selection's claim walk; nothing stores a claim.
 type modernPatrolClaims struct {
 	units    []pool.Handle
 	features [][2]int32

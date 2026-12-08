@@ -276,7 +276,7 @@ func writeOrderCheckpointReference[T comparable](e *checkpoint.Encoder, path str
 // attested payload;
 // handlers retain numeric row/kind pairs; empty/all-nil storage stays absent.
 // detachedNode/detachedHasSuccessor are forbidden. diagnostics/secondaryTick
-// are excluded (DESIGN_MULTIPLAYER §16.3.5–§16.3.6).
+// and the derived dangerQuiet are excluded (DESIGN_MULTIPLAYER §16.3.5–§16.3.6).
 func writeQueueCheckpoint(e *checkpoint.Encoder, c *CheckpointContext, q *Queue, path string) {
 	e.Field(path + ".binding")
 	if err := q.binding.WriteCheckpoint(e, c); err != nil {

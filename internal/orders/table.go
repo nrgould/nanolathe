@@ -346,6 +346,7 @@ var (
 	rowHelpBuild        ID
 	rowVTOLSeekGuard    ID
 	rowAttackChase      ID
+	rowAttackNoMove     ID
 	rowFollowGround     ID
 	rowVTOLFollow       ID
 	rowVTOLMove         ID
@@ -377,6 +378,7 @@ func resolveRows() {
 	rowHelpBuild = Lookup("HelpBuild")
 	rowVTOLSeekGuard = Lookup("VTOL_SeekGuard")
 	rowAttackChase = Lookup("Attack_Chase")
+	rowAttackNoMove = Lookup("Attack_NoMove")
 	rowFollowGround = Lookup("Follow_Ground")
 	rowVTOLFollow = Lookup("VTOL_Follow")
 	rowVTOLMove = Lookup("VTOL_Move")

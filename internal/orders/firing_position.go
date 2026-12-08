@@ -73,8 +73,8 @@ func firingPositionEligible(q *Queue, u *units.Unit, n *Node, b *QueueBinding) *
 		return nil
 	}
 	automatic := n.automaticAttack || q.danger.response == n
-	stationary := n.ID == Lookup("Attack_NoMove") && automatic
-	if n.ID != Lookup("Attack_Chase") && !stationary {
+	stationary := n.ID == rowAttackNoMove && automatic
+	if n.ID != rowAttackChase && !stationary {
 		return nil
 	}
 	// Hold Position and Hold Fire restrain only automatic attacks. An explicit
