@@ -283,10 +283,14 @@ func (s *System) sealedTraceHolds(tr *sealedTrace, goal path.Goal) bool {
 	if !slices.Equal(s.unreachableGoals, tr.cells) {
 		return false
 	}
+	// The walk asks about neighbouring anchors, whose footprints share cells,
+	// and nothing is written while the answers are compared: one footprint
+	// cell is read once for the whole comparison (cellMemo).
+	var cells cellMemo
 	for i := range tr.asks {
 		a := &tr.asks[i]
 		x, z := int32(a.x), int32(a.z)
-		if open := k.layer.staticPassableWitnessed(x, z, k.footX, k.footZ, k.owner, k.learned) != LayerBlocked; open != a.open {
+		if k.layer.staticOpen(x, z, k.footX, k.footZ, k.owner, k.learned, &cells) != a.open {
 			return false
 		}
 		if a.open && goal.H(path.Cell{X: x, Z: z}) != a.h {
@@ -344,7 +348,7 @@ func (l *ClassLayer) staticPassable(x, z int32, footX, footZ int16, player uint8
 // own reading of its requester's footprint, nil for the shared layer's
 // (own_footprint.go).
 func (l *ClassLayer) staticPassableKeeping(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain, keep func(id int) bool, own *ownFootprint) uint8 {
-	return l.staticRead(x, z, footX, footZ, player, learned, keep, own, false)
+	return l.staticRead(x, z, footX, footZ, player, learned, keep, own, false, nil)
 }
 
 // staticPassableWitnessed is staticPassable for the goal-sealed probe, which
@@ -353,7 +357,7 @@ func (l *ClassLayer) staticPassableKeeping(x, z int32, footX, footZ int16, playe
 // time (ClassLayer.witness). It writes that hint, so only the simulation
 // goroutine may call it: a parallel path batch's readers use the others.
 func (l *ClassLayer) staticPassableWitnessed(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain) uint8 {
-	return l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true)
+	return l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true, nil)
 }
 
 // beginProbe starts one goal-sealed probe over l: no answer of an earlier
@@ -377,18 +381,21 @@ func (l *ClassLayer) beginProbe() {
 // learned view throughout it.
 func (l *ClassLayer) staticPassableProbed(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain) (value uint8, first bool) {
 	if x < 0 || z < 0 || x >= l.W || z >= l.H {
-		return l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true), true
+		return l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true, nil), true
 	}
 	slot := &l.probed[z*l.W+x]
 	if *slot>>8 == l.probedGen {
 		return uint8(*slot), false
 	}
-	v := l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true)
+	v := l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true, nil)
 	*slot = l.probedGen<<8 | uint32(v)
 	return v, true
 }
 
-func (l *ClassLayer) staticRead(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain, keep func(id int) bool, own *ownFootprint, witnessed bool) uint8 {
+// staticRead is the one body of the static view's reads. witnessed selects
+// the mover-transparent re-read that tests the remembered cell first; cells,
+// when not nil, answers that re-read's footprint cells once each.
+func (l *ClassLayer) staticRead(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain, keep func(id int) bool, own *ownFootprint, witnessed bool, cells *cellMemo) uint8 {
 	v := l.passableOwn(x, z, footX, footZ, player, own)
 	if v == LayerUnmapped && learned != nil {
 		if bx, bz := mappingTile(x, z, footX, footZ); learned.Known(bx, bz, player) {
@@ -409,7 +416,7 @@ func (l *ClassLayer) staticRead(x, z int32, footX, footZ int16, player uint8, le
 		return LayerBlocked // the restamp's own edge bound
 	}
 	if witnessed && fx*fz < 256 {
-		if l.witnessedBlocked(x, z, fx, fz) {
+		if l.witnessedBlocked(x, z, fx, fz, cells) {
 			return LayerBlocked
 		}
 		return LayerSteep
@@ -422,6 +429,48 @@ func (l *ClassLayer) staticRead(x, z int32, footX, footZ int16, player uint8, le
 		}
 	}
 	return LayerSteep
+}
+
+// staticOpen reports whether the witnessed static read of an anchor is not
+// blocked, which is all a kept goal-sealed probe's comparison reads of it. It
+// is staticRead's answer reached by the cheapest question first. An anchor
+// the layer and the mapping grid both hold reads open whenever its stamped
+// value is not blocked: unmapped ground reads the optimistic 2, and mapped or
+// learned ground reads that value. So the stamped value is read before the
+// mapping word, and the word, the learned grid and the footprint re-read are
+// consulted only for an anchor stamped blocked. Every read is the one
+// staticRead makes, of the same state; only their order differs.
+func (l *ClassLayer) staticOpen(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain, cells *cellMemo) bool {
+	if x < 0 || z < 0 || x >= l.W || z >= l.H {
+		return false
+	}
+	bx, bz := mappingTile(x, z, footX, footZ)
+	if bx < 0 || bz < 0 || bx >= l.W>>1 || bz >= l.H>>1 {
+		return false
+	}
+	if l.Value(x, z) != LayerBlocked {
+		return true
+	}
+	if l.mapping != nil {
+		if word, ok := l.mapping(bx, bz); ok && !airMappingBitSet(word, player) && !learned.Known(bx, bz, player) {
+			return true // unmapped and unlearned: the search's optimistic 2
+		}
+	}
+	fx, fz := l.footprintSize()
+	if x+fx >= l.W || z+fz >= l.H {
+		return false // the restamp's own edge bound
+	}
+	if fx*fz < 256 {
+		return !l.witnessedBlocked(x, z, fx, fz, cells)
+	}
+	for cz := z; cz < z+fz; cz++ {
+		for cx := x; cx < x+fx; cx++ {
+			if l.staticCellBlocked(cx, cz, nil) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // staticCellBlocked is the re-read's test of one footprint cell: blocked
@@ -445,19 +494,19 @@ func (l *ClassLayer) staticCellBlocked(cx, cz int32, keep func(id int) bool) boo
 // cell is read as the plain re-read reads them. The remembered cell decides
 // only which cell is read first, never the answer, so nothing has to keep it
 // current.
-func (l *ClassLayer) witnessedBlocked(x, z, fx, fz int32) bool {
+func (l *ClassLayer) witnessedBlocked(x, z, fx, fz int32, cells *cellMemo) bool {
 	if l.witness == nil {
 		l.witness = make([]uint8, int(l.W)*int(l.H))
 	}
 	slot := &l.witness[z*l.W+x]
 	if w := int32(*slot); w != 0 {
-		if l.staticCellBlocked(x+(w-1)%fx, z+(w-1)/fx, nil) {
+		if cells.blocked(l, x+(w-1)%fx, z+(w-1)/fx) {
 			return true
 		}
 	}
 	for dz := int32(0); dz < fz; dz++ {
 		for dx := int32(0); dx < fx; dx++ {
-			if l.staticCellBlocked(x+dx, z+dz, nil) {
+			if cells.blocked(l, x+dx, z+dz) {
 				*slot = uint8(dz*fx + dx + 1)
 				return true
 			}
@@ -465,4 +514,31 @@ func (l *ClassLayer) witnessedBlocked(x, z, fx, fz int32) bool {
 	}
 	*slot = 0
 	return false
+}
+
+// cellMemo holds the mover-transparent answers of staticCellBlocked for one
+// stretch of reads during which nothing writes terrain, features, occupancy
+// or movers, such as one comparison of a kept goal-sealed probe. A cell is
+// read from the map the first time and answered from here after that, so
+// the answers are the map's own. It is a sixteen by sixteen window addressed
+// by the low bits of the cell, which neighbouring footprints never share
+// between two cells; a cell that lands on another's slot is read again and
+// replaces it. A nil memo reads the map every time. The zero value is empty.
+type cellMemo struct {
+	key    [256]uint32 // cell index plus one
+	blocks [256]bool
+}
+
+func (m *cellMemo) blocked(l *ClassLayer, cx, cz int32) bool {
+	if m == nil || cx < 0 || cz < 0 || cx >= l.W || cz >= l.H {
+		return l.staticCellBlocked(cx, cz, nil)
+	}
+	slot := (cx & 15) | (cz&15)<<4
+	key := uint32(cz*l.W+cx) + 1
+	if m.key[slot] == key {
+		return m.blocks[slot]
+	}
+	b := l.staticCellBlocked(cx, cz, nil)
+	m.key[slot], m.blocks[slot] = key, b
+	return b
 }

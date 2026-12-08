@@ -32,6 +32,10 @@ func TestWitnessedRereadMatchesPlainReread(t *testing.T) {
 			blocked = 0
 			for _, l := range layers {
 				fx, fz := l.footprintSize()
+				// One memo per sweep of a layer: nothing writes the map
+				// during it, and the layer is wider than the memo's window,
+				// so cells also meet on a shared slot.
+				var cells cellMemo
 				for z := int32(0); z+fz < l.H; z++ {
 					for x := int32(0); x+fx < l.W; x++ {
 						plain := false
@@ -40,8 +44,11 @@ func TestWitnessedRereadMatchesPlainReread(t *testing.T) {
 								plain = l.staticCellBlocked(cx, cz, nil)
 							}
 						}
-						if got := l.witnessedBlocked(x, z, fx, fz); got != plain {
+						if got := l.witnessedBlocked(x, z, fx, fz, nil); got != plain {
 							t.Fatalf("%s, pass %d: footprint %dx%d anchor (%d,%d): witnessed blocked=%v, plain re-read blocked=%v", step, pass, fx, fz, x, z, got, plain)
+						}
+						if got := l.witnessedBlocked(x, z, fx, fz, &cells); got != plain {
+							t.Fatalf("%s, pass %d: footprint %dx%d anchor (%d,%d): witnessed blocked=%v through the cell memo, plain re-read blocked=%v", step, pass, fx, fz, x, z, got, plain)
 						}
 						if plain {
 							blocked++
@@ -49,6 +56,42 @@ func TestWitnessedRereadMatchesPlainReread(t *testing.T) {
 					}
 				}
 			}
+		}
+		// staticOpen is the witnessed static read's passable bit, under
+		// every mapping and learned reading and off the layer's edge.
+		for _, l := range layers {
+			saved := l.mapping
+			learned := &LearnedTerrain{w: l.W >> 1, h: l.H >> 1, words: make([]uint16, int(l.W>>1)*int(l.H>>1))}
+			for i := range learned.words {
+				learned.words[i] = uint16(i*7) & 3
+			}
+			views := []struct {
+				mapping MappingWordSource
+				learned *LearnedTerrain
+			}{
+				{nil, nil},
+				{func(bx, bz int32) (uint16, bool) { return 0x3ff, true }, nil},
+				{func(bx, bz int32) (uint16, bool) { return 0, true }, nil},
+				{func(bx, bz int32) (uint16, bool) { return uint16(bx+bz) & 3, true }, nil},
+				{func(bx, bz int32) (uint16, bool) { return uint16(bx+bz) & 3, (bx*bz)%5 != 0 }, learned},
+				{func(bx, bz int32) (uint16, bool) { return 0, true }, learned},
+			}
+			fx, fz := l.Profile.FootPrintX, l.Profile.FootPrintZ
+			for vi, view := range views {
+				l.mapping = view.mapping
+				for player := uint8(0); player < 2; player++ {
+					var cells cellMemo
+					for z := int32(-2); z < l.H+2; z++ {
+						for x := int32(-2); x < l.W+2; x++ {
+							want := l.staticPassableWitnessed(x, z, fx, fz, player, view.learned) != LayerBlocked
+							if got := l.staticOpen(x, z, fx, fz, player, view.learned, &cells); got != want {
+								t.Fatalf("%s, view %d, player %d: anchor (%d,%d): staticOpen %v, static read passable %v", step, vi, player, x, z, got, want)
+							}
+						}
+					}
+				}
+			}
+			l.mapping = saved
 		}
 		return blocked
 	}
