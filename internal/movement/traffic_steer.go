@@ -49,6 +49,14 @@ const (
 	// steerPassRadius is how near a waypoint a sidestepping unit may pass,
 	// in world units, for the waypoint to count as taken.
 	steerPassRadius = 56
+	// steerCellShift is log2 of worldUnitsPerCell.
+	steerCellShift = 20
+)
+
+// The shift in probeIn is a floor division only while a cell is 1<<20 raw.
+var (
+	_ [worldUnitsPerCell - 1<<steerCellShift]struct{}
+	_ [1<<steerCellShift - worldUnitsPerCell]struct{}
 )
 
 // probeResult is what stands in the way along one heading.
@@ -62,16 +70,20 @@ type probeResult struct {
 // at anchor: the first failing cell in the validator's own row-major order,
 // static test before occupant test [04 R-COLL-01 §2].
 func (s *System) footprintHeld(self int, profile Profile, anchor Cell, fx, fz int16) (occ int, static, held bool) {
-	return s.footprintHeldPast(self, profile, anchor, fx, fz, Cell{}, false)
+	return s.footprintHeldPast(nil, self, profile, anchor, fx, fz, Cell{}, false)
 }
 
 // footprintHeldPast is footprintHeld for a caller that has just found the
 // same footprint free at stood, with nothing written since: a cell the two
 // footprints share passed both tests there and is not read again. The first
 // failing cell in row-major order is then among the cells read, so the
-// answer is footprintHeld's.
-func (s *System) footprintHeldPast(self int, profile Profile, anchor Cell, fx, fz int16, stood Cell, haveStood bool) (occ int, static, held bool) {
+// answer is footprintHeld's. A non-nil m answers each cell once per
+// steering decision (steerMemo).
+func (s *System) footprintHeldPast(m *steerMemo, self int, profile Profile, anchor Cell, fx, fz int16, stood Cell, haveStood bool) (occ int, static, held bool) {
 	s.labStats.Anchors++
+	if m != nil {
+		return s.footprintHeldMemo(m, self, profile, anchor, fx, fz, stood, haveStood)
+	}
 	if !commitRectInBounds(s.Terrain, anchor, fx, fz) {
 		return -1, true, true
 	}
@@ -102,6 +114,11 @@ const probeFine = 4
 // probe walks the footprint along heading from the unit's position and
 // reports how many whole cells of travel it could stand for.
 func (s *System) probe(coll *CollisionState, profile Profile, heading uint16, cells int32) probeResult {
+	return s.probeIn(nil, coll, profile, heading, cells)
+}
+
+// probeIn is probe reading cells through the decision's memo m.
+func (s *System) probeIn(m *steerMemo, coll *CollisionState, profile Profile, heading uint16, cells int32) probeResult {
 	sin := int64(numeric.Sin(numeric.Angle(heading)))
 	cos := int64(numeric.Cos(numeric.Angle(heading)))
 	bx, bz := coll.HalfBias()
@@ -114,9 +131,14 @@ func (s *System) probe(coll *CollisionState, profile Profile, heading uint16, ce
 		// The position step is (-sin, -cos) along the heading [04 R-MOV-01 §4].
 		px := int64(coll.X) - sin*(steerCellRaw/probeFine)*k
 		pz := int64(coll.Z) - cos*(steerCellRaw/probeFine)*k
-		a := QuantizedAnchor(int32(px), int32(pz), bx, bz)
+		// QuantizedAnchor's floor division by a cell, as the arithmetic
+		// shift it equals for a power of two.
+		a := Cell{
+			X: int32((int64(int32(px)) + int64(bx)) >> steerCellShift),
+			Z: int32((int64(int32(pz)) + int64(bz)) >> steerCellShift),
+		}
 		if a != last {
-			occ, static, held := s.footprintHeldPast(coll.ID, profile, a, coll.FootPrintX, coll.FootPrintZ, last, stood)
+			occ, static, held := s.footprintHeldPast(m, coll.ID, profile, a, coll.FootPrintX, coll.FootPrintZ, last, stood)
 			if held {
 				res.occ, res.static = occ, static
 				return res
@@ -158,6 +180,13 @@ func (s *System) steerAround(u *units.Unit, coll *CollisionState, profile Profil
 
 // steerRound is steerAround's decision.
 func (s *System) steerRound(u *units.Unit, coll *CollisionState, profile Profile, route *Route, desired uint16, tick uint32, tr Traffic) (uint16, bool) {
+	var m steerMemo
+	return s.steerRoundIn(&m, u, coll, profile, route, desired, tick, tr)
+}
+
+// steerRoundIn is steerRound with its cells read through m; a nil m reads
+// every cell of every probe.
+func (s *System) steerRoundIn(m *steerMemo, u *units.Unit, coll *CollisionState, profile Profile, route *Route, desired uint16, tick uint32, tr Traffic) (uint16, bool) {
 	s.labStats.Visits++
 	st := handleRow(s.traffic, u.Handle)
 	look := int32(steerLook)
@@ -170,6 +199,9 @@ func (s *System) steerRound(u *units.Unit, coll *CollisionState, profile Profile
 		}
 		return desired, false
 	}
+	if m != nil {
+		m.open(coll)
+	}
 	if tr.ToWaypoint && route != nil && route.Active && route.Count >= 2 {
 		// No farther than the point the route turns at, and a cell at the
 		// least.
@@ -178,13 +210,13 @@ func (s *System) steerRound(u *units.Unit, coll *CollisionState, profile Profile
 		cells := int32((isqrtInt64Arrive(dx*dx+dz*dz) + 15) >> 4)
 		look = min(look, max(cells, 1))
 	}
-	ahead := s.probe(coll, profile, desired, look)
+	ahead := s.probeIn(m, coll, profile, desired, look)
 	if ahead.free >= look {
 		if tr.KeepRound && coll.Blocked && st.side != 0 && tick < st.sideUntil && headingApart(st.round, desired) <= steerSteps*steerStep {
 			// The way wanted is free on this visit, and the unit's last
 			// step was refused: it keeps the way round it chose while that
 			// is free, and the choice is good for as long again.
-			if on := s.probe(coll, profile, st.round, look); on.free >= look {
+			if on := s.probeIn(m, coll, profile, st.round, look); on.free >= look {
 				st.sideUntil = tick + steerHold
 				setHandleRow(&s.traffic, u.Handle, st)
 				return st.round, false
@@ -265,7 +297,7 @@ func (s *System) steerRound(u *units.Unit, coll *CollisionState, profile Profile
 	found := false
 	try := func(side int8, i int32) {
 		h := desired + uint16(int32(side)*i*steerStep)
-		p := s.probe(coll, profile, h, look)
+		p := s.probeIn(m, coll, profile, h, look)
 		if p.free >= look {
 			best, bestFree, bestSide, found = h, p.free, side, true
 		} else if p.free > bestFree {
@@ -291,7 +323,7 @@ func (s *System) steerRound(u *units.Unit, coll *CollisionState, profile Profile
 		}
 	}
 	brake := false
-	if now := s.probe(coll, profile, coll.Heading, 1); now.free == 0 && !tr.NoBrake {
+	if now := s.probeIn(m, coll, profile, coll.Heading, 1); now.free == 0 && !tr.NoBrake {
 		// What is directly ahead is held: slow rather than run into it,
 		// unless it is a leader to follow.
 		brake = true
