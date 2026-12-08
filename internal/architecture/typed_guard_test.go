@@ -453,16 +453,14 @@ func containsFloat64(typ types.Type) bool {
 // mapFunctionHashes binds the whole containing operation, including its sort
 // or other ordering dependency, to the same I1 review.
 var mapRangeExceptions = map[string]string{
-	"internal/session/checkpoint_scenario.go checkpointScenarioRemovedHandles 4cc033a003a9b669ce09ba5e94e9ec72351a7eaff90c1afcb1cf7dd51b7ae237":         "gathers removed handles only, then sorts numerically before reading retained health values",
-	"internal/session/checkpoint_visibility.go *Session.writeCheckpointVisibilityTail adb6a4fde822e2be9738128e112bde69bb74069256fee2ca92f32d75c783a5b6": "gathers stamp handles only, then sorts numerically before reading diagnostic visibility stamps",
-	"internal/ai/checkpoint_profile.go checkpointSortedKeys 0c0133760bc905d4ee9e25f2065e15ac040e50cdd8188571a003cbf6b93c1088":                           "gathers map keys and sorts their exact string or numeric identities before checkpoint values",
-	"internal/ai/checkpoint_profile.go *Profile.checkpointRecordIDs 27155c09f696a84913133702c4b4621afe6c25451693c75a455e281f744252a7":                   "gathers definition pointers then sorts admitted family, ordinal and key before encoding; pointer values never order rows",
-	"internal/movement/checkpoint_layers.go checkpointLayerKeys 8c5bb2615b885b438f57b1ef835360be7683f5e383dfcece867598c77c93aed3":                       "copies class registry keys and sorts exact strings before layer discovery and writing",
-	"internal/movement/checkpoint_provider.go checkpointRequestKeys 9aa03d2006fb5d6b6db275b4d90f7ad32b0eb99737901d20ce10a4096eadfefd":                   "copies actual request handles and sorts numerically before goal discovery, staged-index validation and writing",
-	"internal/combat/checkpoint.go *Service.checkpointDeathHandles b9c1bd323a0df69c32079fef4e409031fd77665ace29df762e67017af5029ea2":                    "copies death-notification handles and sorts numerically before allocation discovery and writing",
-	"internal/construction/checkpoint.go checkpointHandleKeys 4056f2b892f6d17dc1233d96e74376bfdf536fe4359f7b6597e3ce75ace48b5e":                         "copies raw product handle keys and numerically sorts them before any value read; no callbacks",
-	"internal/path/checkpoint_write.go checkpointMapEntries 174c2f3b3b3b1875876863ab89bbcbc50d3d75775c6634c27ebb9a2e5349fd0c":                           "gathers cell keys and sorts (Z,X) before diagnostic value reads; absent-equivalent zero entries omitted, no callbacks",
-	"internal/visibility/checkpoint.go *Service.checkpointObserverIDs 3a09d6228bec428a9acebdb242ea4b293c4fd2ad12e93545b4e683da85e4ddcb":                 "gathers observer keys and sorts numerically before diagnostic reads; no live cache or callback is touched",
+	"internal/session/checkpoint_scenario.go checkpointScenarioRemovedHandles 4cc033a003a9b669ce09ba5e94e9ec72351a7eaff90c1afcb1cf7dd51b7ae237": "gathers removed handles only, then sorts numerically before reading retained health values",
+	"internal/ai/checkpoint_profile.go checkpointSortedKeys 0c0133760bc905d4ee9e25f2065e15ac040e50cdd8188571a003cbf6b93c1088":                   "gathers map keys and sorts their exact string or numeric identities before checkpoint values",
+	"internal/ai/checkpoint_profile.go *Profile.checkpointRecordIDs 27155c09f696a84913133702c4b4621afe6c25451693c75a455e281f744252a7":           "gathers definition pointers then sorts admitted family, ordinal and key before encoding; pointer values never order rows",
+	"internal/movement/checkpoint_layers.go checkpointLayerKeys 8c5bb2615b885b438f57b1ef835360be7683f5e383dfcece867598c77c93aed3":               "copies class registry keys and sorts exact strings before layer discovery and writing",
+	"internal/movement/checkpoint_provider.go checkpointRequestKeys 9aa03d2006fb5d6b6db275b4d90f7ad32b0eb99737901d20ce10a4096eadfefd":           "copies actual request handles and sorts numerically before goal discovery, staged-index validation and writing",
+	"internal/combat/checkpoint.go *Service.checkpointDeathHandles b9c1bd323a0df69c32079fef4e409031fd77665ace29df762e67017af5029ea2":            "copies death-notification handles and sorts numerically before allocation discovery and writing",
+	"internal/construction/checkpoint.go checkpointHandleKeys 4056f2b892f6d17dc1233d96e74376bfdf536fe4359f7b6597e3ce75ace48b5e":                 "copies raw product handle keys and numerically sorts them before any value read; no callbacks",
+	"internal/path/checkpoint_write.go checkpointMapEntries 174c2f3b3b3b1875876863ab89bbcbc50d3d75775c6634c27ebb9a2e5349fd0c":                   "gathers cell keys and sorts (Z,X) before diagnostic value reads; absent-equivalent zero entries omitted, no callbacks",
 
 	"internal/cob/debug_capture.go *VM.DebugSnapshot 7d182462d9e252dafb59da673acdcd673414aec86225c680a2c9710ae0bc1fa0":             "host-only read copies script names into detached storage and sorts them before returning; it neither invokes scripts nor changes VM state",
 	"internal/features/debug_capture.go *Service.DebugSnapshot 0de7ab9b2ba8a95d0ba037338b670b09c17a342ce8e777aad0040ba750b1ddb8":   "host-only read gathers private keys and sorts them before copying feature values; it does not refresh the live key cache or change feature state",
@@ -507,17 +505,15 @@ var mapRangeExceptions = map[string]string{
 // map range. This makes a sort, callback or other ordering dependency part of
 // the audit rather than allowing it to change behind an unchanged range body.
 var mapFunctionHashes = map[string]string{
-	"internal/cob/checkpoint_ports.go checkpointPortKeys":                              "9010bf2983f1c41445970b452bd46099bb1fdf195d88e65b257cba5cae29c11d",
-	"internal/session/checkpoint_scenario.go checkpointScenarioRemovedHandles":         "817165a098c54bd827e6c88f3165e1bd3319f64a1b3430d49b294c1c6b9f3a56",
-	"internal/session/checkpoint_visibility.go *Session.writeCheckpointVisibilityTail": "c728ef5c2b0392561eae14e27a02320946276b2496ff32e5619482cb9f8202bd",
-	"internal/ai/checkpoint_profile.go checkpointSortedKeys":                           "f4f7ed7d062c24031a97ef9d703ee48fadb66839dc9088b16b0330a8b1804d45",
-	"internal/ai/checkpoint_profile.go *Profile.checkpointRecordIDs":                   "f5bdd60fadf54b949803cdc318f4394965540b6c3af53ec794565469b4aee433",
-	"internal/movement/checkpoint_layers.go checkpointLayerKeys":                       "0584cfaa241485e03864625160d6cd7c71852c41c188c5320d8ba3156c4270e5",
-	"internal/movement/checkpoint_provider.go checkpointRequestKeys":                   "689e4a6a5d33c43a3633d16574f8dd544865e3c9af55bf39b13739c6d25eb0b4",
-	"internal/combat/checkpoint.go *Service.checkpointDeathHandles":                    "6872c150476f4a5c4e5d943ff87212f054eac16e999a0a6e880314484caae97d",
-	"internal/construction/checkpoint.go checkpointHandleKeys":                         "81c7d44ebe23d4a1ae26e800662d3e5d767d4b8a2a732912931bcc0329d6d0f3",
-	"internal/path/checkpoint_write.go checkpointMapEntries":                           "fde409145e1029b92f089b724a3ba224afb12d57375812626930977eac7b22d8",
-	"internal/visibility/checkpoint.go *Service.checkpointObserverIDs":                 "8903cc12e8a2656e58db23485e2a7498f62dc42c28045312eb010f01c32c9472",
+	"internal/cob/checkpoint_ports.go checkpointPortKeys":                      "9010bf2983f1c41445970b452bd46099bb1fdf195d88e65b257cba5cae29c11d",
+	"internal/session/checkpoint_scenario.go checkpointScenarioRemovedHandles": "817165a098c54bd827e6c88f3165e1bd3319f64a1b3430d49b294c1c6b9f3a56",
+	"internal/ai/checkpoint_profile.go checkpointSortedKeys":                   "f4f7ed7d062c24031a97ef9d703ee48fadb66839dc9088b16b0330a8b1804d45",
+	"internal/ai/checkpoint_profile.go *Profile.checkpointRecordIDs":           "f5bdd60fadf54b949803cdc318f4394965540b6c3af53ec794565469b4aee433",
+	"internal/movement/checkpoint_layers.go checkpointLayerKeys":               "0584cfaa241485e03864625160d6cd7c71852c41c188c5320d8ba3156c4270e5",
+	"internal/movement/checkpoint_provider.go checkpointRequestKeys":           "689e4a6a5d33c43a3633d16574f8dd544865e3c9af55bf39b13739c6d25eb0b4",
+	"internal/combat/checkpoint.go *Service.checkpointDeathHandles":            "6872c150476f4a5c4e5d943ff87212f054eac16e999a0a6e880314484caae97d",
+	"internal/construction/checkpoint.go checkpointHandleKeys":                 "81c7d44ebe23d4a1ae26e800662d3e5d767d4b8a2a732912931bcc0329d6d0f3",
+	"internal/path/checkpoint_write.go checkpointMapEntries":                   "fde409145e1029b92f089b724a3ba224afb12d57375812626930977eac7b22d8",
 
 	// On-demand diagnostic projections copy into local storage only. Pin their
 	// sorts and full read operations so future edits require another I1 review.
