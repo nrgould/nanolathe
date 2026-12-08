@@ -371,7 +371,12 @@ Strict 3.1 included, because it decides only when ticks are sealed.
 - *Boundaries.* Nothing on the wire changes: no message, field or version.
   The lead bound stays as the backstop, ten seconds without progress still
   fails the room, and the rate has no other floor. A seat that stops
-  acknowledging gives no rate to follow and is left to those rules. While
+  acknowledging gives no rate to follow and is left to those rules, and so
+  is one that has acknowledged nothing for the last 200 ms: a link outage on
+  a machine that keeps up looks like that and ends in one burst of
+  acknowledgements, while a slow machine acknowledges steadily at a lower
+  rate. The silent span equals the persistence span, so no outage of any
+  length slows the room. While
   every seat keeps up the interval is exactly the speed's own, so the
   loop's phase-keeping is untouched.
 - *Determinism.* Pacing never changes what a tick computes (§5.1); no
@@ -390,7 +395,10 @@ Strict 3.1 included, because it decides only when ticks are sealed.
   wait at the lead bound and no slowdown while it runs at full capacity;
   at the gentle rise the room regains only 70% to 80% of its speed before
   the next drop. A seat whose result is final, or that has left, stops being
-  followed.
+  followed. A seat that keeps up and loses its link for 300 ms to 2 s at
+  speeds 5 to 20 never slows the room; before the silent-seat rule an 800 ms
+  outage at speed 10 cut the room to 21% of its rate and took 19 s to
+  recover.
 
 **Pause and speed are pacing, not world state.** No phase of the tick reads
 the pause bit or either speed word; their readers are the host loop, the

@@ -16,6 +16,9 @@ import (
 type paceSeat struct {
 	rtt, jitter time.Duration
 	capacity    func(t time.Duration) int
+	// outage is a span in which the seat's link delivers nothing: an
+	// acknowledgement due inside it arrives at its end.
+	outage [2]time.Duration
 
 	exec, lastAck time.Duration
 	acks          []paceAck
@@ -97,6 +100,9 @@ func (r *paceRun) sealNow(now time.Duration) {
 		if s.jitter > 0 {
 			at += time.Duration(r.rng.Int64N(int64(s.jitter)))
 		}
+		if at >= s.outage[0] && at < s.outage[1] {
+			at = s.outage[1]
+		}
 		s.lastAck = max(s.lastAck, at) // one ordered stream
 		s.acks = append(s.acks, paceAck{r.tick, s.lastAck})
 	}
@@ -167,6 +173,29 @@ func TestHostedPaceInertWhileEverySeatKeepsUp(t *testing.T) {
 			}
 			if r.pace.slowdown != 0 || len(r.bound) != 0 {
 				t.Fatalf("speed %d seed %d: %d slowdowns, %d waits at the lead bound", speed, seed, r.pace.slowdown, len(r.bound))
+			}
+		}
+	}
+}
+
+// A link outage on a machine that keeps up is not a slow seat: the seat goes
+// silent and its acknowledgements return in one burst. Whatever its length,
+// the room keeps its speed; an outage longer than the lead bound lasts makes
+// the room wait there, as before.
+func TestHostedPaceIgnoresLinkOutage(t *testing.T) {
+	for _, speed := range []uint8{5, 10, 15, 20} {
+		for _, outage := range []time.Duration{300, 500, 800, 2000} {
+			for seed := range uint64(3) {
+				near := &paceSeat{rtt: 60 * time.Millisecond, jitter: 30 * time.Millisecond, capacity: constant(1000)}
+				far := &paceSeat{rtt: 120 * time.Millisecond, jitter: 30 * time.Millisecond, capacity: constant(1000)}
+				far.outage = [2]time.Duration{10 * time.Second, 10*time.Second + outage*time.Millisecond}
+				r := newPaceRun(speed, seed, near, far)
+				for now := time.Duration(0); now < 20*time.Second; now += 50 * time.Millisecond {
+					r.run(now)
+					if r.pace.rate != 1000 {
+						t.Fatalf("speed %d, %d ms outage, seed %d: rate %d per mille at %v", speed, outage, seed, r.pace.rate, now)
+					}
+				}
 			}
 		}
 	}

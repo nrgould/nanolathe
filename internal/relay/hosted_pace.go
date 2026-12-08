@@ -139,6 +139,7 @@ func (c *hostedPace) decide(now time.Time) {
 		return
 	}
 	mid, _ := c.at(now, hostedPaceWindow/2)
+	recent, _ := c.at(now, hostedPacePersist)
 	elapsed := int64(cur.at.Sub(old.at))
 	follow := old.follow & mid.follow & cur.follow
 	slow, steady := c.rate, true
@@ -163,9 +164,16 @@ func (c *hostedPace) decide(now time.Time) {
 			steady = false
 		}
 		acks := int64(cur.acked[slot]) - int64(old.acked[slot])
-		if acks <= 0 {
+		if acks <= 0 || cur.acked[slot] == recent.acked[slot] {
 			// No rate to follow: the lead bound and the progress
-			// deadline govern a seat that has stopped.
+			// deadline govern a seat that has stopped. A seat silent
+			// for hostedPacePersist is stopped, not slow: a link outage
+			// on a fast machine looks like that, and its
+			// acknowledgements return in one burst, while a slow
+			// machine acknowledges steadily at a lower rate. The span
+			// is the persistence span, so no outage of any length can
+			// keep a seat falling behind for long enough to slow the
+			// room.
 			continue
 		}
 		// The seat's acknowledgement rate, per mille of the speed's rate.
