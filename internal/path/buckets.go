@@ -123,34 +123,20 @@ func (q *bucketQueue) grow(w int) {
 	}
 }
 
-// pop removes and returns the entry the next pop takes: the overflow's when
-// its key is below every bucket's, else the most recent push of the lowest
-// occupied bucket, else the overflow's.
-func (q *bucketQueue) pop() (NodeID, int32, bool) {
-	if len(q.over) != 0 && q.over[0].f < 0 {
-		return q.popOverflow()
+// popBucket pops the most recent push of the lowest key in word w, the lowest
+// occupied word.
+func (q *bucketQueue) popBucket(w int) (NodeID, int32, bool) {
+	word := q.occupied[w]
+	k := bits.TrailingZeros64(word)
+	f := int32(w<<6 | k)
+	e := q.entries[q.heads[f]]
+	if e.next >= 0 {
+		q.heads[f] = e.next
+	} else {
+		q.occupied[w] = word &^ (uint64(1) << uint(k))
 	}
-	w := q.low
-	for w < len(q.occupied) && q.occupied[w] == 0 {
-		w++
-	}
-	q.low = w
-	if w < len(q.occupied) {
-		k := bits.TrailingZeros64(q.occupied[w])
-		f := int32(w<<6 | k)
-		e := q.entries[q.heads[f]]
-		if e.next >= 0 {
-			q.heads[f] = e.next
-		} else {
-			q.occupied[w] &^= uint64(1) << uint(k)
-		}
-		q.count--
-		return NodeID(e.id), f, true
-	}
-	if len(q.over) != 0 {
-		return q.popOverflow()
-	}
-	return invalidNodeID, 0, false
+	q.count--
+	return NodeID(e.id), f, true
 }
 
 func (q *bucketQueue) popOverflow() (NodeID, int32, bool) {
@@ -196,12 +182,28 @@ func (q *bucketQueue) drop(f int32) {
 }
 
 // popLive pops entries until it finds one whose node is still open at that
-// key, and returns it. Stale entries are discarded on the way.
+// key, and returns it. Stale entries are discarded on the way. Each pop takes
+// the overflow's entry when its key is below every bucket's, else the most
+// recent push of the lowest occupied bucket, else the overflow's.
 func (q *bucketQueue) popLive(nodes []Node) (NodeID, int32, bool) {
 	for {
-		id, f, ok := q.pop()
-		if !ok {
-			return invalidNodeID, 0, false
+		var id NodeID
+		var f int32
+		if len(q.over) != 0 && q.over[0].f < 0 {
+			id, f, _ = q.popOverflow()
+		} else {
+			w := q.low
+			for w < len(q.occupied) && q.occupied[w] == 0 {
+				w++
+			}
+			q.low = w
+			if w < len(q.occupied) {
+				id, f, _ = q.popBucket(w)
+			} else if len(q.over) != 0 {
+				id, f, _ = q.popOverflow()
+			} else {
+				return invalidNodeID, 0, false
+			}
 		}
 		if n := &nodes[id]; !n.Closed && n.Open && n.F == f {
 			return id, f, true

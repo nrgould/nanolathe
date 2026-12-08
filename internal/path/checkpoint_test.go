@@ -308,7 +308,6 @@ func TestCheckpointStorageOrderExclusionsAndPurity(t *testing.T) {
 	q2.traceEnabled, q2.traceDropped, q2.traceLimit = true, true, 20
 	q2.traces = []Trace{{Tick: 99}}
 	q2.sweepPolls[1] = 99
-	s2.fan = Fan{Len: 8}
 	s2.entries.ws.gen += 12 // index generation, not allocator current generation, governs reads
 	s2.entries.ws.lent = false
 	for i, slot := range s2.entries.ws.slots {

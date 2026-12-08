@@ -18,3 +18,27 @@ func BenchmarkNeighborsForDir(b *testing.B) {
 	}
 	_ = sink
 }
+
+// TestFanDirsMatchFillFan locks the expansion's fan table to fillFan for
+// every heading byte, first fan and later: the same directions in the same
+// order, each stepped to the same cell [04 §7.1]. The expansion order decides
+// the route, so a table that differed anywhere would change it.
+func TestFanDirsMatchFillFan(t *testing.T) {
+	cur := Cell{X: 40, Z: -7}
+	for dir := 0; dir < 256; dir++ {
+		for _, first := range []bool{false, true} {
+			var fan Fan
+			fillFan(&fan, cur, uint8(dir), first)
+			dirs := fanDirs(uint8(dir), first)
+			if len(dirs) != fan.Len {
+				t.Fatalf("dir %d first %v: table fan has %d entries, fillFan %d", dir, first, len(dirs), fan.Len)
+			}
+			for i, d := range dirs {
+				c := Cell{cur.X + dirDelta[d].X, cur.Z + dirDelta[d].Z}
+				if d != fan.Dirs[i] || c != fan.Cells[i] {
+					t.Fatalf("dir %d first %v entry %d: table %d %v, fillFan %d %v", dir, first, i, d, c, fan.Dirs[i], fan.Cells[i])
+				}
+			}
+		}
+	}
+}

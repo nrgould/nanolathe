@@ -112,9 +112,8 @@ type Fan struct {
 // reverse direction repeated at both ends; later fans have five [04 §7.1].
 // Order is unchanged: off runs from -width to +width about dir.
 //
-// It writes the fan into storage the caller keeps. The search expands
-// through a fan held on its session, so the per-node result is not copied out
-// of a return value.
+// It writes the fan into storage the caller keeps. The search's expansion
+// reads the same directions from fanTable, which fillFan builds.
 func fillFan(fan *Fan, cur Cell, dir uint8, first bool) {
 	width := 2
 	if first {
@@ -130,6 +129,32 @@ func fillFan(fan *Fan, cur Cell, dir uint8, first bool) {
 		fan.Dirs[fan.Len] = d
 		fan.Len++
 	}
+}
+
+// fanTable holds every fan's directions in fillFan's order: the later fan of
+// each sector, five wide, and the first fan of each, nine wide.
+var fanTable = func() (t [2][8][9]uint8) {
+	for first := range 2 {
+		for dir := range uint8(8) {
+			var fan Fan
+			fillFan(&fan, Cell{}, dir, first == 1)
+			copy(t[first][dir][:], fan.Dirs[:fan.Len])
+		}
+	}
+	return t
+}()
+
+// fanDirs is the directions of the fan fillFan fills about dir, in its
+// order; the expansion reads them from fanTable rather than filling a fan
+// for each node, and steps each one from the expanded cell itself.
+func fanDirs(dir uint8, first bool) []uint8 {
+	if first {
+		if dir > 7 {
+			dir = DirN
+		}
+		return fanTable[1][dir][:9]
+	}
+	return fanTable[0][dir&7][:5]
 }
 
 type rayResult struct {
@@ -425,7 +450,6 @@ type Session struct {
 	// the heap is left empty for it, as open is for a retail search.
 	open     bucketQueue
 	expanded bool
-	fan      Fan
 }
 
 // NewSession opens a search for cfg and seeds it. A zero Scale means the
@@ -664,7 +688,8 @@ func (s *Session) Resume(budget int) ([]Point, Status, bool) {
 		}
 		s.popped++
 		n := &ns.nodes[id]
-		if n.Closed || !n.Open || f != n.F {
+		// popLive has already made this test of a bucket entry's node.
+		if !buckets && (n.Closed || !n.Open || f != n.F) {
 			continue
 		}
 		// Terminal flags are consumed before closing; pop never probes the
@@ -684,11 +709,10 @@ func (s *Session) Resume(budget int) ([]Point, Status, bool) {
 		// and an allocation below may move the node array, so the loop keeps
 		// values rather than a pointer into it.
 		curDir, curRun, curG := n.Dir, n.Run, n.G
-		fan := &s.fan
-		fillFan(fan, cur, curDir, !s.expanded)
+		dirs := fanDirs(curDir, !s.expanded)
 		s.expanded = true
-		for i := 0; i < fan.Len; i++ {
-			c, d := fan.Cells[i], fan.Dirs[i]
+		for _, d := range dirs {
+			c := Cell{cur.X + dirDelta[d].X, cur.Z + dirDelta[d].Z}
 			sl := ix.slotOf(c)
 			e := ix.load(sl, c)
 			state := e.status & 3
