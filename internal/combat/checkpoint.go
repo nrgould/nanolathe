@@ -70,10 +70,11 @@ func (s *Service) CollectCheckpointReferences(c *CheckpointContext) (added int, 
 // kind tag (DESIGN_MULTIPLAYER §16.3.70). No allocation is re-resolved through
 // its current raw handle.
 //
-// Excluded fields (DESIGN_MULTIPLAYER §16.3.5): boxCentres and weaponByID plus
-// weaponByIDCatalog derive from immutable content; pendingAims has no reader;
-// candidateScratch, compactScratch, firingPosition, shotQuery, targetQuery,
-// communityAreaUnits and targets.walkScratch are scoped scratch; presentationIDs
+// Excluded fields (DESIGN_MULTIPLAYER §16.3.5): boxCentres, its per-handle
+// front unitBoxCentres, and weaponByID plus weaponByIDCatalog derive from
+// immutable content; pendingAims has no reader; candidateScratch,
+// compactScratch, firingPosition, shotQuery, targetQuery, scanSnap,
+// airNearScratch, communityAreaUnits and targets.walkScratch are scoped scratch; presentationIDs
 // and projectilePresentationSequence are presentation identities;
 // communityAreaSaturations is diagnostic. impactStack, TransportDeaths.pending
 // and communityAreaCurrentGen must be empty at capture and have no payload.

@@ -268,7 +268,11 @@ func (s *Service) airThreatReach(q *TargetQuery, friends uint16, out []Candidate
 	out = out[:0]
 	u := q.Shooter
 	var sea = q.Acquisition.SeaLevel
-	for _, h := range s.targets.primaryList(u.Owner) {
+	list := s.targets.primaryList(u.Owner)
+	if q.airNearFiled {
+		list = q.airNear
+	}
+	for _, h := range list {
 		t := q.World.Unit(h)
 		if t == nil || t == u || !t.Alive || t.Dying || t.Def == nil || t.Remaining != 0 ||
 			WithinRange(u.X, u.Z, t.X, t.Z, q.Acquisition.FilterRange) || !WithinRange(u.X, u.Z, t.X, t.Z, modernAirReach) ||
@@ -293,6 +297,19 @@ func (s *Service) airThreatReach(q *TargetQuery, friends uint16, out []Candidate
 		out = append(out, c)
 	}
 	return out
+}
+
+// airNearPrefilter is the part of airThreatReach's entry test that the
+// acquisition's candidate pass can answer from the record it has already
+// loaded: a live, unlatched entry other than the shooter within modernAirReach.
+// The pass applies it only to entries outside the filter radius, which is
+// airThreatReach's own range exclusion, so the filed handles are a superset of
+// what airThreatReach accepts, in list order, and airThreatReach re-tests each
+// in full. Nothing between the pass and SelectTarget's air search writes a
+// unit's liveness, latch or position: the candidate scoring between them reads
+// units and writes only combat scratch.
+func airNearPrefilter(u, cand *units.Unit) bool {
+	return cand != u && cand.Alive && !cand.Dying && WithinRange(u.X, u.Z, cand.X, cand.Z, modernAirReach)
 }
 
 // airTarget is SelectTarget's aircraft context for one query.

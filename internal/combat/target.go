@@ -1021,6 +1021,19 @@ func (s *Service) unitTargetPoint(target *units.Unit) Vec3 {
 		return pos
 	}
 	key := boxCentreKey{model: binding.Model, piece: binding.PieceMap[piece]}
+	// The last answer for this target's slot is tried before the map: the
+	// same target is asked about every tick, and the full key is compared, so
+	// a reused slot or a changed piece simply falls through to the map.
+	var last *unitBoxCentre
+	if h := int(target.Handle); h > 0 {
+		if h >= len(s.unitBoxCentres) {
+			s.unitBoxCentres = append(s.unitBoxCentres, make([]unitBoxCentre, h+1-len(s.unitBoxCentres))...)
+		}
+		last = &s.unitBoxCentres[h]
+		if last.set && last.key == key {
+			return boxCentrePoint(pos, last.entry)
+		}
+	}
 	entry, hit := s.boxCentres[key]
 	if !hit {
 		entry.centre, entry.ok = pieceVertexBoxCentre(binding, piece)
@@ -1029,6 +1042,21 @@ func (s *Service) unitTargetPoint(target *units.Unit) Vec3 {
 		}
 		s.boxCentres[key] = entry
 	}
+	if last != nil {
+		*last = unitBoxCentre{key: key, entry: entry, set: true}
+	}
+	return boxCentrePoint(pos, entry)
+}
+
+// unitBoxCentre is one handle slot's most recent box-centre answer, keyed by
+// the full memo key so it never answers for another model or piece.
+type unitBoxCentre struct {
+	key   boxCentreKey
+	entry boxCentreEntry
+	set   bool
+}
+
+func boxCentrePoint(pos Vec3, entry boxCentreEntry) Vec3 {
 	if !entry.ok {
 		return pos
 	}

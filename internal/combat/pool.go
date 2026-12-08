@@ -263,6 +263,9 @@ type Service struct {
 	AirBoard        *AirBoard `json:"-"`
 	airClaimScratch []airClaimView
 	airReachScratch []Candidate
+	// airNearScratch is the acquisition pass's filed airThreatReach entries
+	// (airNearPrefilter); attempt-local scratch.
+	airNearScratch []pool.Handle
 
 	Slots   pool.Projectiles // sole count/dead authority (I5) [06 §5.1]
 	Records []Projectile     // named records parallel to Slots
@@ -294,8 +297,11 @@ type Service struct {
 	// boxCentres memoises pieceVertexBoxCentre per (model, model piece). The
 	// value is a pure function of immutable loaded model data, so the memo
 	// changes nothing observable; it is read by key, never ranged [I1].
-	boxCentres    map[boxCentreKey]boxCentreEntry
-	deathNotified map[pool.Handle]*units.Unit
+	boxCentres map[boxCentreKey]boxCentreEntry
+	// unitBoxCentres is a per-handle front for boxCentres, indexed by the
+	// target's handle and checked against the full key on every read.
+	unitBoxCentres []unitBoxCentre
+	deathNotified  map[pool.Handle]*units.Unit
 
 	// scanCursor is the autonomous target scan's persistent per-player
 	// round-robin cursor [06 §3.2]; autonomous.go owns it. It is per-session state
@@ -316,6 +322,9 @@ type Service struct {
 	// because it is only materialized when the primary one selected nothing
 	// [06 §3.1].
 	candidateScratch []Candidate
+	// scanSnap is the autonomous scan's call-local copy of the primary lists'
+	// liveness and positions (acquisition_snapshot.go). Derived scratch.
+	scanSnap scanSnapshot
 
 	// Visibility is the per-session LOS predicate [03 §3.2] C8 [RS-P0-018].
 	// Moved from package-global combat.VisibilityHook to per-Service field for session isolation [INVARIANTS I1][I6][RS-P0-018].
