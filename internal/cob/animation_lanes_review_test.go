@@ -193,6 +193,7 @@ func TestSpinRampClampsAfterCrossingTarget(t *testing.T) {
 	axis.spinTarget = 10
 	axis.spinAccel = 2
 	vm.dirty = true
+	vm.markAnimLive(0) // lanes written directly, as no opcode does
 	vm.interpolate(1)
 	if axis.turnSpeed != 10 || axis.spinAccel != 0 {
 		t.Fatalf("post-add positive clamp = speed %d accel %d, want 10/0 [04 §4.6]", axis.turnSpeed, axis.spinAccel)
@@ -207,6 +208,7 @@ func TestSpinRampUsesStoredWordAndRunsAtEqualTarget(t *testing.T) {
 	axis.spinTarget = 10
 	axis.spinAccel = 1
 	vm.dirty = true
+	vm.markAnimLive(0) // lanes written directly, as no opcode does
 	vm.interpolate(2)
 	if axis.turnSpeed != 10 || axis.spinAccel != 0 {
 		t.Fatalf("equal-target ramp = speed %d accel %d, want 10/0 [04 §4.6]", axis.turnSpeed, axis.spinAccel)
@@ -216,6 +218,7 @@ func TestSpinRampUsesStoredWordAndRunsAtEqualTarget(t *testing.T) {
 	axis.spinTarget = 0x7fffffff
 	axis.spinAccel = 1
 	vm.dirty = true
+	vm.markAnimLive(0) // lanes written directly, as no opcode does
 	vm.interpolate(1)
 	if axis.turnSpeed != -0x80000000 || axis.spinAccel != 1 {
 		t.Fatalf("ramp stored-word wrap = speed %d accel %d, want -2147483648/1 [04 §4.6]", axis.turnSpeed, axis.spinAccel)

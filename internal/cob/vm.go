@@ -11,6 +11,8 @@
 package cob
 
 import (
+	mathbits "math/bits"
+
 	"github.com/nanolathe-gg/nanolathe/internal/model"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/rng"
@@ -172,6 +174,15 @@ type VM struct {
 	DrainCalls        int    // count of Drain invocations for RS-08 one-drain invariant [04 §4.2][GAP T15]
 	activeThreadCount uint32 // authoritative active-thread count [04 §4.2]
 	dirty             bool   // global animation dirty flag [04 §4.6]
+	// The piece pass's visiting set is derived scratch, never checkpointed:
+	// one bit per piece, pieces 0..63 in animLive0 beside the dirty flag the
+	// pass reads anyway and later pieces in animLiveHi. A clear bit promises
+	// the piece's three axes are at rest and its busy flag is false; see
+	// markAnimLive for every write site that can break that promise. Until
+	// animLiveSet is true every piece counts as live.
+	animLiveSet bool
+	animLive0   uint64
+	animLiveHi  []uint64
 	// These presentation revisions preserve both invalidation causes. The
 	// all-event revision changes for validity clears and image discards; the
 	// validity revision changes only for full cached-body invalidation. Neither
@@ -283,6 +294,7 @@ func (v *VM) SetProgramChecked(prog *Program) error {
 		v.Pieces = nil
 		v.anims = nil
 		v.pieceBusy = nil
+		v.clearAnimLive(0)
 		v.activeThreadCount = 0
 		v.dirty = false
 		v.pieceFlags = nil
@@ -301,6 +313,7 @@ func (v *VM) SetProgramChecked(prog *Program) error {
 	v.Pieces = make([]model.PieceState, len(prog.Pieces)) // zero-filled by the bind [R-COB-01 §1]
 	v.anims = make([]pieceAnim, len(prog.Pieces))         // piece animation words all zero [R-COB-01 §1]
 	v.pieceBusy = make([]bool, len(prog.Pieces))          // piece dirty/busy flags all zero [04 §4.6]
+	v.clearAnimLive(len(prog.Pieces))                     // zeroed lanes are at rest
 	// The retail fill pass zero-fills the allocation and then sets bit 1
 	// (cache) and bit 2 (shade) unconditionally, setting bit 0 (draw) only when
 	// the piece's model object has at least three vertices [04 §4.3]. This
@@ -1243,6 +1256,52 @@ func (v *VM) markAnimationDirty(piece int) {
 	if piece >= 0 && piece < len(v.pieceBusy) {
 		v.pieceBusy[piece] = true
 	}
+	v.markAnimLive(piece)
+}
+
+// markAnimLive puts a piece back in the piece pass's visiting set. It is
+// called by every write that can take a piece's lanes out of rest or set its
+// busy flag: move, turn and spin (through markAnimationDirty), stop-spin
+// (which writes the spin acceleration without dirtying the piece), and a
+// retail script restore (allAnimLive). Move-now and turn-now only clear lane
+// words, which cannot take a piece out of rest. SetProgram starts every lane
+// at rest with the set empty. A VM whose set is missing or short is treated
+// as having every piece live, so a superset is always the fallback.
+func (v *VM) markAnimLive(piece int) {
+	if piece >= 0 && piece < 64 {
+		v.animLive0 |= 1 << uint(piece)
+	} else if w := piece>>6 - 1; w >= 0 && w < len(v.animLiveHi) {
+		v.animLiveHi[w] |= 1 << uint(piece&63)
+	}
+}
+
+// dropAnimLive takes a piece the pass left at rest out of the set.
+func (v *VM) dropAnimLive(piece int) {
+	if piece < 64 {
+		v.animLive0 &^= 1 << uint(piece)
+	} else if w := piece>>6 - 1; w < len(v.animLiveHi) {
+		v.animLiveHi[w] &^= 1 << uint(piece&63)
+	}
+}
+
+// clearAnimLive empties the set for n pieces whose lanes are all at rest.
+func (v *VM) clearAnimLive(n int) {
+	v.animLiveSet = true
+	v.animLive0 = 0
+	v.animLiveHi = nil
+	if n > 64 {
+		v.animLiveHi = make([]uint64, (n-1)>>6)
+	}
+}
+
+// allAnimLive marks every piece for the next piece pass.
+func (v *VM) allAnimLive() {
+	n := len(v.anims)
+	v.clearAnimLive(n)
+	v.animLive0 = ^uint64(0)
+	for i := range v.animLiveHi {
+		v.animLiveHi[i] = ^uint64(0)
+	}
 }
 
 // interpolate advances all piece axes by delta [04 §4.6].
@@ -1259,152 +1318,180 @@ func (v *VM) markAnimationDirty(piece int) {
 // that changed: each changed axis of a cached piece adds one to both cache
 // counters, exactly as one setter call per axis does. The flag record is read
 // once per pass because nothing in the pass writes it.
+//
+// The pass visits only the pieces in its visiting set, ascending. A piece
+// outside it is at rest with its busy flag already false, so visiting it
+// would write nothing; markAnimLive lists the writes that re-enter a piece.
+// A visited piece leaves the set when the pass ends with none of its lanes
+// in motion: no move in flight, zero rotation speed and zero spin
+// acceleration. That is the at-rest test, because the pass clears turnBusy
+// whenever it leaves the rotation speed at zero.
 func (v *VM) interpolate(delta int) {
 	if delta == 0 || !v.dirty || len(v.anims) == 0 {
 		return
 	}
 	v.dirty = false
+	words := (len(v.anims) + 63) >> 6
+	if !v.animLiveSet || len(v.animLiveHi) < words-1 {
+		v.allAnimLive()
+	}
 	var flags []uint8
 	flagsRead := false
 	// Deterministic iteration: pieces ascending (I1) [04 §4.2]; axis 0..2.
-	for p := range v.anims {
-		if p >= len(v.Pieces) {
-			continue
+	for w := 0; w < words; w++ {
+		bits := v.animLive0
+		if w > 0 {
+			bits = v.animLiveHi[w-1]
 		}
-		axes := &v.anims[p].axes
-		if axes[0].atRest() && axes[1].atRest() && axes[2].atRest() {
+		for ; bits != 0; bits &= bits - 1 {
+			p := w<<6 | mathbits.TrailingZeros64(bits)
+			if p >= len(v.anims) {
+				break
+			}
+			if p >= len(v.Pieces) {
+				continue
+			}
+			axes := &v.anims[p].axes
+			if axes[0].atRest() && axes[1].atRest() && axes[2].atRest() {
+				if p < len(v.pieceBusy) {
+					v.pieceBusy[p] = false
+				}
+				v.dropAnimLive(p)
+				continue
+			}
 			if p < len(v.pieceBusy) {
 				v.pieceBusy[p] = false
 			}
-			continue
-		}
-		if p < len(v.pieceBusy) {
-			v.pieceBusy[p] = false
-		}
-		pose := &v.Pieces[p]
-		changed := uint64(0)
-		for axis := 0; axis < 3; axis++ {
-			anim := &axes[axis]
-			// Move block, first of the three per-axis blocks [04 §4.6].
-			// The per-tick step was already divided by the tick denominator
-			// when the move was issued (speed/30, truncated); no remainder
-			// carries between ticks [04 §4.6].
-			if anim.moveBusy {
-				// A zero speed lets the wait guard resume on its next interpreter entry [04 §4.6].
-				if anim.moveSpeed == 0 {
-					// Zero per-tick step: no motion, clear busy so wait wakes; dirty still implied for one tick via the issuing handler [04 §4.6].
-					anim.moveBusy = false
-				} else {
-					// Translation arithmetic wraps before the signed arrival test;
-					// stored speed selects its direction even for negative script
-					// speeds [04 §4.6].
-					next := int32(pose.Trans[axis].Raw()) + anim.moveSpeed*int32(delta)
-					if (anim.moveSpeed > 0 && next >= anim.moveTarget) ||
-						(anim.moveSpeed < 0 && next <= anim.moveTarget) {
-						next = anim.moveTarget
+			pose := &v.Pieces[p]
+			changed := uint64(0)
+			for axis := 0; axis < 3; axis++ {
+				anim := &axes[axis]
+				// Move block, first of the three per-axis blocks [04 §4.6].
+				// The per-tick step was already divided by the tick denominator
+				// when the move was issued (speed/30, truncated); no remainder
+				// carries between ticks [04 §4.6].
+				if anim.moveBusy {
+					// A zero speed lets the wait guard resume on its next interpreter entry [04 §4.6].
+					if anim.moveSpeed == 0 {
+						// Zero per-tick step: no motion, clear busy so wait wakes; dirty still implied for one tick via the issuing handler [04 §4.6].
 						anim.moveBusy = false
-						anim.moveSpeed = 0
-					}
-					if value := fixedFromRaw(int64(next)); pose.Trans[axis] != value {
-						pose.Trans[axis] = value
-						changed++
-					}
-				}
-			}
-			// Acceleration-ramp block, second of the three, then rotation/spin
-			// third [04 §4.6], with inclusive clamping on reaching or crossing
-			// the target.
-			// The signed acceleration is added directly. Its sign selects the
-			// inclusive clamp direction; it is not an approach magnitude [04 §4.6].
-			if anim.spinAccel != 0 {
-				// Ramp adds one signed stored-word acceleration per pass. The
-				// word narrows before its signed inclusive clamp [04 §4.6].
-				next := anim.turnSpeed + anim.spinAccel
-				if (anim.spinAccel < 0 && next <= anim.spinTarget) || (anim.spinAccel > 0 && next >= anim.spinTarget) {
-					anim.turnSpeed = anim.spinTarget
-					anim.spinAccel = 0
-				} else {
-					anim.turnSpeed = next
-				}
-			}
-			anim.turnBusy = !anim.spinActive && anim.turnSpeed != 0
-			if anim.spinActive {
-				// The angle increment is already perTick * delta [04 §4.6]; zero speed still dirties the piece, and the wait guard resumes on its next entry.
-				if anim.turnSpeed != 0 {
-					step := int64(anim.turnSpeed) * int64(delta) // already trunc(speed/30) [04 §4.6]
-					if step != 0 {
-						cur := pose.GetAngle(axis)
-						if value := cur + uint16(step); value != cur { // wraps [03 §2.4] C22 (I2)
-							pose.SetAngle(axis, value)
+					} else {
+						// Translation arithmetic wraps before the signed arrival test;
+						// stored speed selects its direction even for negative script
+						// speeds [04 §4.6].
+						next := int32(pose.Trans[axis].Raw()) + anim.moveSpeed*int32(delta)
+						if (anim.moveSpeed > 0 && next >= anim.moveTarget) ||
+							(anim.moveSpeed < 0 && next <= anim.moveTarget) {
+							next = anim.moveTarget
+							anim.moveBusy = false
+							anim.moveSpeed = 0
+						}
+						if value := fixedFromRaw(int64(next)); pose.Trans[axis] != value {
+							pose.Trans[axis] = value
 							changed++
 						}
 					}
 				}
-				// The spin marker survives stop-spin; only turn or turn-now replaces it [04 §4.6].
-				// A zero-speed spin has no motion; the per-piece reduction clears dirty and a later wait guard observes the zero speed [04 §4.6].
-			} else if anim.turnBusy {
-				// Turn uses the already-divided per-tick speed [04 §4.6]; a shortest-arc tie at exactly the half-circle boundary keeps the script's sign rather than flipping it [04 §4.6].
-				if anim.turnSpeed == 0 {
-					anim.turnBusy = false
-				} else {
-					cur := pose.GetAngle(axis) // [03 §2.4] C21 uint16
-					target := anim.turnTarget
-					if cur == target {
-						anim.turnBusy = false
-						anim.turnSpeed = 0
+				// Acceleration-ramp block, second of the three, then rotation/spin
+				// third [04 §4.6], with inclusive clamping on reaching or crossing
+				// the target.
+				// The signed acceleration is added directly. Its sign selects the
+				// inclusive clamp direction; it is not an approach magnitude [04 §4.6].
+				if anim.spinAccel != 0 {
+					// Ramp adds one signed stored-word acceleration per pass. The
+					// word narrows before its signed inclusive clamp [04 §4.6].
+					next := anim.turnSpeed + anim.spinAccel
+					if (anim.spinAccel < 0 && next <= anim.spinTarget) || (anim.spinAccel > 0 && next >= anim.spinTarget) {
+						anim.turnSpeed = anim.spinTarget
+						anim.spinAccel = 0
 					} else {
-						step := int64(anim.turnSpeed) * int64(delta) // already perTick [04 §4.6]
-						mag := step
-						if mag < 0 {
-							mag = -mag
+						anim.turnSpeed = next
+					}
+				}
+				anim.turnBusy = !anim.spinActive && anim.turnSpeed != 0
+				if anim.spinActive {
+					// The angle increment is already perTick * delta [04 §4.6]; zero speed still dirties the piece, and the wait guard resumes on its next entry.
+					if anim.turnSpeed != 0 {
+						step := int64(anim.turnSpeed) * int64(delta) // already trunc(speed/30) [04 §4.6]
+						if step != 0 {
+							cur := pose.GetAngle(axis)
+							if value := cur + uint16(step); value != cur { // wraps [03 §2.4] C22 (I2)
+								pose.SetAngle(axis, value)
+								changed++
+							}
 						}
-						// The issued signed step selects the arc. In particular, a
-						// 0x8000 tie retains script direction instead of becoming the
-						// negative int16 difference [04 §4.6].
-						var remaining int64
-						if anim.turnSpeed > 0 {
-							remaining = int64(uint16(target - cur))
-						} else {
-							remaining = int64(uint16(cur - target))
-						}
-						var value uint16
-						if remaining <= mag {
-							value = target // snap on inclusive arrival [04 §4.6]
+					}
+					// The spin marker survives stop-spin; only turn or turn-now replaces it [04 §4.6].
+					// A zero-speed spin has no motion; the per-piece reduction clears dirty and a later wait guard observes the zero speed [04 §4.6].
+				} else if anim.turnBusy {
+					// Turn uses the already-divided per-tick speed [04 §4.6]; a shortest-arc tie at exactly the half-circle boundary keeps the script's sign rather than flipping it [04 §4.6].
+					if anim.turnSpeed == 0 {
+						anim.turnBusy = false
+					} else {
+						cur := pose.GetAngle(axis) // [03 §2.4] C21 uint16
+						target := anim.turnTarget
+						if cur == target {
 							anim.turnBusy = false
 							anim.turnSpeed = 0
-						} else if anim.turnSpeed > 0 {
-							value = uint16(int64(cur) + mag)
 						} else {
-							value = uint16(int64(cur) - mag)
-						}
-						if value != cur {
-							pose.SetAngle(axis, value)
-							changed++
+							step := int64(anim.turnSpeed) * int64(delta) // already perTick [04 §4.6]
+							mag := step
+							if mag < 0 {
+								mag = -mag
+							}
+							// The issued signed step selects the arc. In particular, a
+							// 0x8000 tie retains script direction instead of becoming the
+							// negative int16 difference [04 §4.6].
+							var remaining int64
+							if anim.turnSpeed > 0 {
+								remaining = int64(uint16(target - cur))
+							} else {
+								remaining = int64(uint16(cur - target))
+							}
+							var value uint16
+							if remaining <= mag {
+								value = target // snap on inclusive arrival [04 §4.6]
+								anim.turnBusy = false
+								anim.turnSpeed = 0
+							} else if anim.turnSpeed > 0 {
+								value = uint16(int64(cur) + mag)
+							} else {
+								value = uint16(int64(cur) - mag)
+							}
+							if value != cur {
+								pose.SetAngle(axis, value)
+								changed++
+							}
 						}
 					}
 				}
 			}
-		}
-		if changed != 0 {
-			// The setter's cache gate: a pose change discards the cached image
-			// only while this piece is cached [03 R-COMP-01 §4].
-			if !flagsRead {
-				flags = v.renderPieceFlags()
-				flagsRead = true
+			if changed != 0 {
+				// The setter's cache gate: a pose change discards the cached image
+				// only while this piece is cached [03 R-COMP-01 §4].
+				if !flagsRead {
+					flags = v.renderPieceFlags()
+					flagsRead = true
+				}
+				if p < len(flags) && flags[p]&0x02 != 0 {
+					v.cacheValidityRevision += changed
+					v.cacheRevision += changed
+				}
 			}
-			if p < len(flags) && flags[p]&0x02 != 0 {
-				v.cacheValidityRevision += changed
-				v.cacheRevision += changed
-			}
-		}
-		if p < len(v.pieceBusy) {
+			rest := true
 			for axis := 0; axis < 3; axis++ {
 				anim := &axes[axis]
 				if anim.moveBusy || anim.turnSpeed != 0 || anim.spinAccel != 0 {
-					v.pieceBusy[p] = true
-					v.dirty = true
+					if p < len(v.pieceBusy) {
+						v.pieceBusy[p] = true
+						v.dirty = true
+					}
+					rest = false
 					break
 				}
+			}
+			if rest {
+				v.dropAnimLive(p)
 			}
 		}
 	}
@@ -1586,6 +1673,7 @@ func (v *VM) runThread(idx int) {
 			anim.spinTarget = 0                                                       // zero target speed [04 §4.6]
 			perTickDecel := int32(int64(dec) * v.animRate(t.PC) / int64(v.tickDenom)) // trunc toward zero, latched denominator [04 §4.6]; Builder speed scales this spin-acceleration word too
 			anim.spinAccel = -perTickDecel                                            // -(decel/30) [04 §4.6]
+			v.markAnimLive(piece)                                                     // the piece pass must see the ramp; nothing else marks it
 			if anim.spinAccel == 0 {
 				anim.turnSpeed = 0 // immediate stop, shared by both rotation modes [04 §4.6]
 				anim.turnBusy = false
