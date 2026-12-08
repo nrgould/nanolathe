@@ -369,20 +369,39 @@ func isqrt64(v int64) int64 {
 	return int64(isqrt(uint64(v)))
 }
 
+// airLegReach is the box of the straight leg a→b, of whole length l, grown by
+// a margin on every side. A circle of radius r whose own box lies outside it
+// has its centre at least r plus the margin from every point of the leg, and
+// such a circle adds nothing to airSegmentExposure or airTransit, so both
+// skip it before their arithmetic. The margin is there because that
+// arithmetic is in whole numbers: the leg's length and the centre's distance
+// along it are both rounded down, which can make a circle read as reaching a
+// leg it misses by a little. The squared distance it reads is short of the
+// true one by less than 2l+4, so a margin whose square is at least that
+// covers it.
+func airLegReach(ax, az, bx, bz, l int64) (x0, x1, z0, z1 int64) {
+	m := isqrt64(2*l+10) + 1
+	return min(ax, bx) - m, max(ax, bx) + m, min(az, bz) - m, max(az, bz) + m
+}
+
 // airSegmentExposure is the summed damage rate times the length of the
 // straight leg a→b inside each anti-air circle, in damage-per-second world
 // units, for an aircraft whose full speed is v (16.16 per tick).
 func airSegmentExposure(ax, az, bx, bz, v int64, threats []airThreat) int64 {
 	dx, dz := bx-ax, bz-az
 	l := isqrt64(dx*dx + dz*dz)
+	if l == 0 {
+		return 0
+	}
+	x0, x1, z0, z1 := airLegReach(ax, az, bx, bz, l)
 	var sum int64
 	for i := range threats {
 		t := &threats[i]
+		if t.r >= 0 && (t.x+t.r <= x0 || t.x-t.r >= x1 || t.z+t.r <= z0 || t.z-t.r >= z1) {
+			continue // out of the leg's reach: the terms below would add nothing
+		}
 		cx, cz := t.x-ax, t.z-az
 		r2 := t.r * t.r
-		if l == 0 {
-			continue
-		}
 		proj := (cx*dx + cz*dz) / l
 		d2 := cx*cx + cz*cz - proj*proj
 		if d2 < 0 {
@@ -891,8 +910,12 @@ func airTransit(ax, az, bx, bz int64, threats []airThreat) (extra, expo int64) {
 	if l == 0 {
 		return 0, 0
 	}
+	x0, x1, z0, z1 := airLegReach(ax, az, bx, bz, l)
 	for i := range threats {
 		t := &threats[i]
+		if t.r >= 0 && (t.x+t.r <= x0 || t.x-t.r >= x1 || t.z+t.r <= z0 || t.z-t.r >= z1) {
+			continue // out of the leg's reach: the terms below would add nothing
+		}
 		cx, cz := t.x-ax, t.z-az
 		r2 := t.r * t.r
 		proj := (cx*dx + cz*dz) / l
