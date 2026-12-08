@@ -2,6 +2,7 @@ package session
 
 import (
 	"math"
+	"slices"
 
 	"github.com/nanolathe-gg/nanolathe/internal/effects"
 	"github.com/nanolathe-gg/nanolathe/internal/frame"
@@ -483,7 +484,8 @@ func (t *stripTable) sweepStrip(strip int, tick uint32, crt *rng.CRT, wind *worl
 	objs := t.strips[strip]
 	write := 0
 	for read := range objs {
-		o := objs[read]
+		// Updated where it stands and moved only past a removed container.
+		o := &objs[read]
 		if o.removalVerdict(tick) {
 			// Positive verdict: destroy (destructor argument 1) and remove
 			// with stable left compaction; the survivor order is unchanged
@@ -495,7 +497,9 @@ func (t *stripTable) sweepStrip(strip int, tick uint32, crt *rng.CRT, wind *worl
 			continue
 		}
 		o.update(tick, crt, wind, gravityWord, ter)
-		objs[write] = o
+		if write != read {
+			objs[write] = *o
+		}
 		write++
 	}
 	for i := write; i < len(objs); i++ {
@@ -741,25 +745,36 @@ func expiredAt(tick uint32) uint32 {
 // expireParticles removes sub-records whose expiry tick has passed, with
 // stable in-place compaction [R-STRIP-01 §2].
 func (o *stripObject) expireParticles(tick uint32) {
+	ps := o.particles
+	// Flame advances first, then tests a signed deadline. Other families
+	// retain their own comparison [03 R-STRIP-01 §3].
+	flame := o.family == stripFamilyFlame
+	expired := func(expiry uint32) bool {
+		if expiry == 0 {
+			return false
+		}
+		if flame {
+			return int32(tick) > int32(expiry)
+		}
+		return tick > expiry
+	}
+	// Most sweeps remove nothing, so nothing is moved until a record goes.
 	write := 0
-	for read := range o.particles {
-		p := o.particles[read]
-		expired := tick > p.expiry
-		if o.family == stripFamilyFlame {
-			// Flame advances first, then tests a signed deadline. Other
-			// families retain their own comparison [03 R-STRIP-01 §3].
-			expired = int32(tick) > int32(p.expiry)
-		}
-		if p.expiry != 0 && expired {
-			continue
-		}
-		o.particles[write] = p
+	for write < len(ps) && !expired(ps[write].expiry) {
 		write++
 	}
-	for i := write; i < len(o.particles); i++ {
-		o.particles[i] = stripParticle{}
+	if write == len(ps) {
+		return
 	}
-	o.particles = o.particles[:write]
+	for read := write + 1; read < len(ps); read++ {
+		if expired(ps[read].expiry) {
+			continue
+		}
+		ps[write] = ps[read]
+		write++
+	}
+	clear(ps[write:])
+	o.particles = ps[:write]
 }
 
 // readyToSpawn is the per-family "is it time to spawn" virtual the update
@@ -1472,15 +1487,30 @@ func (s *Session) appendStripViews(tick uint32, out []frame.StripView) []frame.S
 	if s == nil || s.strips == nil {
 		return out
 	}
+	// One view per sub-record: count them first so the slice grows once, then
+	// write each view where it will stay.
+	total := 0
 	for strip := 0; strip < stripCount; strip++ {
-		for _, o := range s.strips.strips[strip] {
+		objs := s.strips.strips[strip]
+		for i := range objs {
+			total += len(objs[i].particles)
+		}
+	}
+	out = slices.Grow(out, total)
+	for strip := 0; strip < stripCount; strip++ {
+		objs := s.strips.strips[strip]
+		for oi := range objs {
+			o := &objs[oi]
 			family, bank, entry, fill := o.drawIdentity()
 			if entry == "" && fill == 0 {
 				continue
 			}
+			base := len(out)
+			out = out[:base+len(o.particles)]
 			for i := range o.particles {
 				p := &o.particles[i]
-				view := frame.StripView{
+				view := &out[base+i]
+				*view = frame.StripView{
 					NanoOwnerColor:      o.nanoOwnerColor,
 					NanoOwnerColorKnown: o.nanoOwnerColorKnown,
 					NanoInfected:        o.nanoInfected,
@@ -1516,7 +1546,6 @@ func (s *Session) appendStripViews(tick uint32, out []frame.StripView) []frame.S
 						view.Fill = p.color
 					}
 				}
-				out = append(out, view)
 			}
 		}
 	}

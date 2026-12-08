@@ -172,17 +172,37 @@ func (s *smoothSearch) clear(a, b Point) bool {
 		return false
 	}
 	s.legDir = Octant(dx, dz)
-	// Integer length, rounded up.
-	var length int64
-	for length*length < d2 {
-		length++
+	// Integer length, rounded up: the least whole number whose square
+	// reaches d2, which smoothSpan bounds.
+	lo, hi := int64(1), int64(smoothSpan)
+	for lo < hi {
+		if mid := (lo + hi) / 2; mid*mid < d2 {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
 	}
+	length := lo
 	steps := length/smoothStep + 1
 	// The perpendicular of length smoothSide.
 	px, pz := -dz*smoothSide/length, dx*smoothSide/length
+	// Samples stand half a cell apart, so each of the three lines usually
+	// asks about the anchor it asked about last. That anchor stood, or the
+	// leg would have ended there; the probe is charged and not asked again.
+	var last [3]Cell
+	var asked [3]bool
+	stands := func(line int, x, z int64) bool {
+		c := anchorAt(int32(x), int32(z), s.cfg.FootPrintX, s.cfg.FootPrintZ)
+		if asked[line] && last[line] == c {
+			s.probes++
+			return true
+		}
+		last[line], asked[line] = c, true
+		return s.standable(int32(x), int32(z))
+	}
 	for k := int64(0); k <= steps; k++ {
 		x, z := int64(a.X)+dx*k/steps, int64(a.Z)+dz*k/steps
-		if !s.standable(int32(x), int32(z)) || !s.standable(int32(x+px), int32(z+pz)) || !s.standable(int32(x-px), int32(z-pz)) {
+		if !stands(0, x, z) || !stands(1, x+px, z+pz) || !stands(2, x-px, z-pz) {
 			return false
 		}
 	}
