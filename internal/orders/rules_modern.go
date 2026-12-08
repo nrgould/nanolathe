@@ -172,7 +172,9 @@ func scanModernGuardRepairCandidates(u *units.Unit) []*units.Unit {
 	}
 	var out []*units.Unit
 	b.ForEachUnit(func(h pool.Handle, candidate *units.Unit) bool {
-		if candidate != nil && candidate.Alive && repairCandidate(b, u, h, candidate) && withinPlanarRadius(u, candidate.X, candidate.Z, u.Def.SightDistance) {
+		// Both tests are pure; the sight test runs first because it reads only
+		// positions, while the repair test calls the binding's hostility hook.
+		if candidate != nil && candidate.Alive && withinPlanarRadius(u, candidate.X, candidate.Z, u.Def.SightDistance) && repairCandidate(b, u, h, candidate) {
 			out = append(out, candidate)
 		}
 		return scanNext

@@ -62,6 +62,7 @@ func (*ModernRules) ObserveImpact(u *units.Unit, bearing numeric.Angle, tick uin
 	if q == nil || u == nil || !u.Alive || u.Remaining != 0 {
 		return
 	}
+	q.dangerQuiet = false
 	// Prototype tuning: group repeated impacts by eight compass sectors and
 	// keep at most four directions, replacing the oldest with stable tie order.
 	sector := uint8((uint32(bearing)+4096)>>13) & 7
@@ -105,6 +106,7 @@ func (*ModernRules) ObserveDanger(u, attacker *units.Unit, tick uint32) {
 	if b == nil || b.DangerVisibleHook() == nil || !b.DangerVisibleHook()(u, attacker) || !scanHostile(b, u, attacker) {
 		return
 	}
+	q.dangerQuiet = false
 	slot := -1
 	for i := range q.danger.contacts {
 		if q.danger.contacts[i].unit == attacker {
@@ -336,6 +338,11 @@ func (*ModernRules) StepDangerResponse(u *units.Unit, tick uint32) {
 		return
 	}
 	q.reconsiderAutomaticTarget(u, tick)
+	if q.dangerQuiet {
+		// Nothing remembered and nothing running: the full step below would
+		// clear nothing and write nothing (Queue.dangerQuiet).
+		return
+	}
 	d := &q.danger
 	any := false
 	for i := range d.impacts {
@@ -376,6 +383,9 @@ func (*ModernRules) StepDangerResponse(u *units.Unit, tick uint32) {
 			}
 		}
 		d.anchored, d.withdrew = false, false
+		// Every impact and contact is gone, finishDangerResponse cleared the
+		// response and resumed assignment, and the anchor is released.
+		q.dangerQuiet = true
 		return
 	}
 	if protectedDangerWork(q) || u.Stunned {

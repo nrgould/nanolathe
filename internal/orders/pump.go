@@ -224,8 +224,18 @@ type Node struct {
 
 // Queue holds the two segments [04 §3.2] C5.
 type Queue struct {
-	primary        []*Node
-	secondary      []*Node
+	primary   []*Node
+	secondary []*Node
+	// dangerQuiet records that the Modern danger response last left danger
+	// in its rest state: no impact or contact remembered, no response,
+	// resumed assignment, anchor or withdrawal. The response step does
+	// nothing else from that state, so it returns early without reading the
+	// rest of danger. Only the step itself sets it, every write that can
+	// leave the rest state clears it (ObserveImpact, ObserveDanger) and the
+	// remaining writes run only inside a step that found it clear. It sits
+	// beside primary because the same step reads primary first. Derived:
+	// never checkpointed or copied.
+	dangerQuiet    bool
 	danger         dangerState
 	firingPosition firingPositionState
 	// patrolWork is the Modern patrol's failed-target memory and selection
