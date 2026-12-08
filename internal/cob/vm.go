@@ -183,6 +183,13 @@ type VM struct {
 	animLiveSet bool
 	animLive0   uint64
 	animLiveHi  []uint64
+	// renderFlagView is the fixed slice a view-bound getter returns on every
+	// call (BindRenderFlagView). The piece pass and the flag setter read it
+	// here, beside the fields the pass already touches, instead of calling
+	// through the getter. Every assignment of renderFlagGet also assigns
+	// these two, so the view can never outlive the getter it stands for.
+	renderFlagViewBound bool
+	renderFlagView      []uint8
 	// These presentation revisions preserve both invalidation causes. The
 	// all-event revision changes for validity clears and image discards; the
 	// validity revision changes only for full cached-body invalidation. Neither
@@ -301,6 +308,7 @@ func (v *VM) SetProgramChecked(prog *Program) error {
 		v.renderFlags = nil
 		v.renderFlagsBound = false
 		v.renderFlagGet = nil
+		v.renderFlagView, v.renderFlagViewBound = nil, false
 		v.renderFlagSet = nil
 		v.checkpointBindingsProof[checkpointVMRenderFlags] = nil
 		return nil
@@ -337,6 +345,7 @@ func (v *VM) SetProgramChecked(prog *Program) error {
 	v.renderFlags = nil
 	v.renderFlagsBound = false
 	v.renderFlagGet = nil
+	v.renderFlagView, v.renderFlagViewBound = nil, false
 	v.renderFlagSet = nil
 	v.checkpointBindingsProof[checkpointVMRenderFlags] = nil
 	// Construction clears only the status words; every other thread field
@@ -524,6 +533,7 @@ func (v *VM) BindRenderFlags(flags []uint8) {
 	v.renderFlags = flags
 	v.renderFlagsBound = true
 	v.renderFlagGet = nil
+	v.renderFlagView, v.renderFlagViewBound = nil, false
 	v.renderFlagSet = nil
 	v.checkpointBindingsProof[checkpointVMRenderFlags] = nil
 }
@@ -537,11 +547,30 @@ func (v *VM) BindRenderFlagHandlers(get func() []uint8, set func(piece int, mask
 		return
 	}
 	v.renderFlagGet = get
+	v.renderFlagView, v.renderFlagViewBound = nil, false
 	v.renderFlagSet = set
 	v.checkpointBindingsProof[checkpointVMRenderFlags] = nil
 	if get != nil || set != nil {
 		v.renderFlagsBound = true
 	}
+}
+
+// BindRenderFlagView installs a mapped handler pair whose getter returns the
+// same read-only view on every call: the caller keeps view's backing array
+// and length fixed and rewrites its bytes in place whenever set changes the
+// record [04 §"Piece flag polarity"] [R-COB-01 §1]. It is BindRenderFlagHandlers
+// with that getter, so every flag read sees what the getter would return,
+// without the indirect call.
+func (v *VM) BindRenderFlagView(view []uint8, set func(piece int, mask uint8, set bool) bool) {
+	if v == nil {
+		return
+	}
+	v.BindRenderFlagHandlers(renderFlagViewGetter(view), set)
+	v.renderFlagView, v.renderFlagViewBound = view, true
+}
+
+func renderFlagViewGetter(view []uint8) func() []uint8 {
+	return func() []uint8 { return view }
 }
 
 // UnbindRenderFlags clears the external render-piece binding (used in tests).
@@ -552,6 +581,7 @@ func (v *VM) UnbindRenderFlags() {
 	v.renderFlags = nil
 	v.renderFlagsBound = false
 	v.renderFlagGet = nil
+	v.renderFlagView, v.renderFlagViewBound = nil, false
 	v.renderFlagSet = nil
 	v.checkpointBindingsProof[checkpointVMRenderFlags] = nil
 }
@@ -560,6 +590,9 @@ func (v *VM) UnbindRenderFlags() {
 func (v *VM) renderPieceFlags() []uint8 {
 	if v == nil {
 		return nil
+	}
+	if v.renderFlagViewBound {
+		return v.renderFlagView
 	}
 	if v.renderFlagGet != nil {
 		return v.renderFlagGet()
@@ -1115,7 +1148,7 @@ func (v *VM) Drain(delta int) {
 	// One piece pass [04 §4.6] C13. Delta 0 performs no interpolation but still
 	// allows immediate move/turn that committed during interpretation to be
 	// visible [04 §4.6].
-	if delta != 0 {
+	if delta != 0 && v.dirty {
 		v.interpolate(delta)
 	}
 }

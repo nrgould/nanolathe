@@ -307,7 +307,9 @@ func bindRenderFlags(binding *cob.Binding, modelFlags []uint8, u *Unit, authorit
 	if u != nil {
 		u.renderProjection = projection
 	}
-	get := func() []uint8 { return projection.flags }
+	// projection.flags keeps its backing array for the binding's life and
+	// refresh rewrites its bytes in place, so the VM can hold it as a fixed
+	// view instead of calling a getter on every flag read.
 	set := func(piece int, mask uint8, set bool) bool {
 		if piece < 0 || piece >= len(pm) || (mask != 0x01 && mask != 0x02 && mask != 0x04) {
 			return false
@@ -332,9 +334,9 @@ func bindRenderFlags(binding *cob.Binding, modelFlags []uint8, u *Unit, authorit
 		return true
 	}
 	if authority != nil {
-		u.RetainCheckpointVMInstallation(binding.Callbacks.VM.BindRenderFlagHandlersWithPendingCheckpointBinding(get, set, mf, pm, authority))
-	} else {
-		binding.Callbacks.BindRenderFlags(get, set)
+		u.RetainCheckpointVMInstallation(binding.Callbacks.VM.BindRenderFlagViewWithPendingCheckpointBinding(projection.flags, set, mf, pm, authority))
+	} else if binding.Callbacks.VM != nil {
+		binding.Callbacks.VM.BindRenderFlagView(projection.flags, set)
 	}
 }
 

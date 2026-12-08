@@ -114,6 +114,8 @@ func TestCheckpointVMExcludesScratchAndPresentation(t *testing.T) {
 	vm.diagsDropped++
 	vm.pieceBusy[0] = true
 	vm.allAnimLive() // the piece pass's visiting set is derived scratch
+	// A render binding's read view is binding, not state.
+	vm.renderFlagView, vm.renderFlagViewBound = []uint8{0x01}, true
 	vm.Pieces[0].Hidden, vm.Pieces[0].DontCache = true, true
 	vm.Pieces[0].DontShade, vm.Pieces[0].DontShadow = true, true
 	if !bytes.Equal(before, checkpointVMBytes(t, vm)) {
