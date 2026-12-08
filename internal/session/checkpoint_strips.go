@@ -9,6 +9,9 @@ import (
 // The section composer supplies table presence. The payload preserves live,
 // poolCapacity, steadyCap, then ten ordered lists (DESIGN_MULTIPLAYER §16.3.37).
 // It reads stored animation operands without resolving art or drawing RNG.
+// A nano container's pending sweeps are applied as each record is written
+// (nanoCurrent), so the bytes are the eager walk's. nanoLag, nanoNextExpiry
+// and nanoExpiryKnown are derived storage and are not captured.
 func (t *stripTable) writeCheckpoint(e *checkpoint.Encoder) error {
 	e.Field("effects.strips")
 	if err := t.checkpointBoundary(); err != nil {
@@ -39,6 +42,7 @@ func (t *stripTable) writeCheckpoint(e *checkpoint.Encoder) error {
 			e.Count(len(o.particles))
 			for k := range o.particles {
 				p := &o.particles[k]
+				x, y, z, _ := o.nanoCurrent(k)
 				e.Field(fmt.Sprintf("%s.particles[%d]", path, k))
 				// Particle fields are lexical, including the deferred draw and
 				// its presence flag; these control future animation lifetime.
@@ -52,9 +56,9 @@ func (t *stripTable) writeCheckpoint(e *checkpoint.Encoder) error {
 				e.I64(int64(p.vx))
 				e.I64(int64(p.vy))
 				e.I64(int64(p.vz))
-				e.I64(int64(p.x))
-				e.I64(int64(p.y))
-				e.I64(int64(p.z))
+				e.I64(int64(x))
+				e.I64(int64(y))
+				e.I64(int64(z))
 			}
 			e.Field(path)
 			e.I32(o.phaseModulus)
@@ -124,9 +128,10 @@ func (t *stripTable) appendCheckpointSummary(s *checkpoint.Summary) error {
 			s.Word(uint64(len(o.particles)))
 			for k := range o.particles {
 				p := &o.particles[k]
-				s.Word(uint64(int64(p.x)))
-				s.Word(uint64(int64(p.y)))
-				s.Word(uint64(int64(p.z)))
+				x, y, z, _ := o.nanoCurrent(k)
+				s.Word(uint64(int64(x)))
+				s.Word(uint64(int64(y)))
+				s.Word(uint64(int64(z)))
 				s.Word(uint64(p.expiry))
 				s.Word(uint64(int64(p.frame)))
 				s.Word(uint64(int64(p.frameDelay)))
