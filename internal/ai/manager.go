@@ -2,6 +2,7 @@ package ai
 
 import (
 	"math"
+	"reflect"
 	"sort"
 	"sync/atomic"
 
@@ -166,6 +167,11 @@ type Manager struct {
 	// from. It is derived state with no simulation meaning of its own.
 	strategicTypes    []string
 	strategicTypesFor *content.Catalog
+	// strategicComplete remembers the last strategicTypes list and the four
+	// strategic maps strategicMapsComplete accepted, so the per-tick check can
+	// skip its per-key lookups while neither has changed. It is derived state
+	// with no simulation meaning of its own; see strategicCompleteStill.
+	strategicComplete strategicCompleteMemo
 
 	// Each attack-wave task owns its own engagement hysteresis latch. It starts
 	// clear, survives ordinary group churn, and is cleared only by the gather
@@ -584,9 +590,14 @@ func (m *Manager) EnsureStrategicInitialized() {
 		sort.Strings(types)
 		m.strategicTypes, m.strategicTypesFor = types, cat
 	}
-	if strategicMapsComplete(&m.Strategic, types) {
+	if m.strategicComplete.still(&m.Strategic, types) {
 		return
 	}
+	if strategicMapsComplete(&m.Strategic, types) {
+		m.strategicComplete.record(&m.Strategic, types)
+		return
+	}
+	m.strategicComplete = strategicCompleteMemo{}
 	// Init and the loop below may retain what they are handed, so the rare
 	// rebuild path gets its own copy rather than the cached slice.
 	types = append([]string(nil), types...)
@@ -610,6 +621,43 @@ func (m *Manager) EnsureStrategicInitialized() {
 			m.Strategic.ClassVectors[k] = v
 		}
 	}
+}
+
+// strategicCompleteMemo is the identity of a key list and four maps that
+// strategicMapsComplete accepted. Holding the maps keeps them alive, so an
+// identity match cannot be a new map at a reused address.
+type strategicCompleteMemo struct {
+	types  []string
+	counts map[string]int32
+	class  map[string]ClassVector
+	init   map[string]int8
+	single map[string]int8
+}
+
+func (c *strategicCompleteMemo) record(s *Strategic, types []string) {
+	*c = strategicCompleteMemo{types: types, counts: s.Counts, class: s.ClassVectors, init: s.InitVectors, single: s.SingleVectors}
+}
+
+// still reports, without a per-key lookup, that strategicMapsComplete would
+// accept s and types again. It holds when the key list is the same slice and
+// each map is the same map at the same length as when it was accepted: no
+// code deletes a key from these maps (they are only inserted into, or
+// replaced whole), so a map whose length has not moved has gained no key and
+// lost none, and its key set is still exactly the accepted one. An insert,
+// a replacement or a different key list falls through to the full check.
+func (c *strategicCompleteMemo) still(s *Strategic, types []string) bool {
+	n := len(types)
+	if c.types == nil || len(c.types) != n || n == 0 || &c.types[0] != &types[0] {
+		return false
+	}
+	return sameMap(c.counts, s.Counts) && sameMap(c.class, s.ClassVectors) &&
+		sameMap(c.init, s.InitVectors) && sameMap(c.single, s.SingleVectors) &&
+		len(s.Counts) == n && len(s.ClassVectors) == n && len(s.InitVectors) == n && len(s.SingleVectors) == n
+}
+
+// sameMap reports whether a and b are the same map object.
+func sameMap[K comparable, V any](a, b map[K]V) bool {
+	return reflect.ValueOf(a).UnsafePointer() == reflect.ValueOf(b).UnsafePointer()
 }
 
 // strategicMapsComplete accepts only a complete initialization for the exact
@@ -1899,9 +1947,27 @@ func (m *Manager) refreshRallyTargets(w *units.World, econ *economy.Service) {
 	if w == nil || econ == nil || m.RallyVisibleHook() == nil {
 		return
 	}
+	visible := m.RallyVisibleHook()
+	// hostile memoizes hostileOwner per owner for this one walk: 0 not yet
+	// asked, 1 not hostile, 2 hostile. The answer reads only the player
+	// records and the alliance callback, and nothing in the walk (the
+	// visibility predicate included) writes either, so asking once per owner
+	// gives every unit the answer asking per unit would.
+	var hostile [256]uint8
 	m.rallyWalk = w.AppendLiveSliced(m.rallyWalk[:0]) // players then slots ascending (I1)
 	for _, u := range m.rallyWalk {
-		if u == nil || !u.Alive || u.Dying || !m.hostileOwner(u.Owner, econ) {
+		if u == nil || !u.Alive || u.Dying {
+			continue
+		}
+		h := hostile[u.Owner]
+		if h == 0 {
+			h = 1
+			if m.hostileOwner(u.Owner, econ) {
+				h = 2
+			}
+			hostile[u.Owner] = h
+		}
+		if h != 2 {
 			continue
 		}
 		if u.Flags&units.ImmunityStatus != 0 {
@@ -1910,7 +1976,7 @@ func (m *Manager) refreshRallyTargets(w *units.World, econ *economy.Service) {
 			// target registry's build of the vector applies [06 §3.1].
 			continue
 		}
-		if !m.RallyVisibleHook()(m.Player, u) {
+		if !visible(m.Player, u) {
 			continue
 		}
 		m.rallyTargets = append(m.rallyTargets, u.Handle)
