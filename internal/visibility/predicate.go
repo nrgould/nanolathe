@@ -84,9 +84,71 @@ func (s *Service) strictVisible(viewer PlayerID, t Target) bool {
 	if s == nil {
 		return false
 	}
-	return t.IsVisible(viewer, s.seaLevelWorld(), func(x, y, z numeric.Fixed) bool {
-		return s.sample(viewer, x, y, z)
-	})
+	if !validPlayer(viewer) {
+		return false // Target.IsVisible's first gate, before any grid read
+	}
+	g := s.gridSamplerFor(viewer)
+	return t.visibleOn(viewer, s.seaLevelWorld(), &g)
+}
+
+// UnitQuery is IsVisible prepared for one viewer. A walk that asks the unit
+// predicate about many targets for the same viewer — the target registry's
+// rebuild [06 §3.1] — resolves the bound rule, the sea level and the
+// mode-selected source grid once, instead of once per target and once per
+// probe. Each answer is exactly IsVisible(viewer, t): the predicate's order
+// and arithmetic are unchanged, only where its loop-invariant reads happen.
+//
+// A query is valid only while nothing writes the visibility service: its
+// rule, mode, grids, terrain, local player and perspective hosts. Prepare it
+// at the start of a read-only walk and drop it at the end.
+type UnitQuery struct {
+	s        *Service
+	viewer   PlayerID
+	direct   bool // the bound rule answers with strictVisible
+	flyingUp bool // ...except a flying target, which the community substitute may own
+	seaLevel numeric.Fixed
+	grid     gridSampler
+}
+
+// UnitQueryFor prepares viewer's query. A rule this package does not define
+// keeps its own Visible for every request.
+func (s *Service) UnitQueryFor(viewer PlayerID) UnitQuery {
+	q := UnitQuery{s: s, viewer: viewer}
+	if s == nil || !validPlayer(viewer) {
+		return q // every answer goes through IsVisible, which refuses both
+	}
+	community := false
+	switch r := s.rules().(type) {
+	case StrictRules:
+		q.direct = true
+	case *StrictRules:
+		q.direct = r != nil
+	case CommunityRules, ModernRules:
+		q.direct, community = true, true
+	case *CommunityRules:
+		q.direct, community = r != nil, true
+	case *ModernRules:
+		q.direct, community = r != nil, true
+	}
+	if !q.direct {
+		return q
+	}
+	// CommunityRules.Visible answers with strictVisible unless the off-map
+	// margin is enabled, and then communityVisible still does for every
+	// target that is not flying: its owner and hidden gates are retail's, in
+	// retail's order [community patch engine behavior CP-ENV-1(a)].
+	q.flyingUp = community && s.Community.OffMapAircraftMarginTiles > 0
+	q.seaLevel = s.seaLevelWorld()
+	q.grid = s.gridSamplerFor(viewer)
+	return q
+}
+
+// Visible answers IsVisible(viewer, *t) for the prepared viewer.
+func (q *UnitQuery) Visible(t *Target) bool {
+	if !q.direct || (q.flyingUp && t.Flying) {
+		return q.s.IsVisible(q.viewer, *t)
+	}
+	return t.visibleOn(q.viewer, q.seaLevel, &q.grid)
 }
 
 // communityVisible preserves the first two retail gates, then either delegates
@@ -236,6 +298,80 @@ func (t Target) IsVisible(viewer PlayerID, seaLevel numeric.Fixed, sample func(x
 	}
 	x -= t.XExtent
 	return sample(x, y, z) // 3: west, still carrying the north offset
+}
+
+// visibleOn is IsVisible with the mode-selected point sampler already
+// resolved for viewer. It is the same ordered gate and the same cumulative
+// four-probe walk, called directly rather than through a function value
+// [03 §3.2][06 §3.1].
+func (t *Target) visibleOn(viewer PlayerID, seaLevel numeric.Fixed, g *gridSampler) bool {
+	if !validPlayer(viewer) || !validPlayer(t.Owner) {
+		return false
+	}
+	if viewer == t.Owner {
+		return true // 1. owner bypass, before the cloak test
+	}
+	if t.Hidden {
+		return false // 2. cloaked instance bit
+	}
+	if t.Status&underwaterExempt == 0 && t.Y < seaLevel {
+		return false // 3. first probe below sea level, 0x200 exempt
+	}
+	// 4-5. One triple carried through all four probes [03 §3.2] C8 step 5.
+	x, y, z := t.X, t.Y, t.Z
+	if g.at(x, y, z) { // 0: centre
+		return true
+	}
+	x += t.XExtent
+	if g.at(x, y, z) { // 1: east
+		return true
+	}
+	y -= t.YExtent
+	z += t.ZExtent
+	if g.at(x, y, z) { // 2: north, still carrying the east offset
+		return true
+	}
+	x -= t.XExtent
+	return g.at(x, y, z) // 3: west, still carrying the north offset
+}
+
+// gridSampler is sample with its per-viewer reads taken once: the grid
+// dimensions, the mode's source choice, the viewer's byte grid and the word
+// grid's history bit. Those are constant for as long as nothing writes the
+// service, which is the whole of one predicate call or one UnitQuery walk.
+type gridSampler struct {
+	byteGrid []uint8
+	wordMask []uint16
+	bit      uint16
+	w, h     int32
+	current  bool
+}
+
+// gridSamplerFor resolves viewer's sampler. viewer must be valid.
+func (s *Service) gridSamplerFor(viewer PlayerID) gridSampler {
+	g := gridSampler{w: s.W, h: s.H, current: s.mode&ModeCurrentEnabled != 0}
+	if g.current {
+		g.byteGrid = s.byteGrids[viewer]
+	} else {
+		g.wordMask = s.wordMask
+		g.bit = cellBit(s.historyPlayer(viewer))
+	}
+	return g
+}
+
+// at projects one world point and tests the resolved source; it is sample's
+// arithmetic exactly [03 §3.2] C8 step 4.
+func (g *gridSampler) at(x, y, z numeric.Fixed) bool {
+	u := int64(pixel(x) >> 5)
+	v := int64((pixel(z) - (pixel(y) >> 1)) >> 5)
+	if uint32(u) >= uint32(g.w) || uint32(v) >= uint32(g.h) {
+		return false
+	}
+	idx := int(v*int64(g.w) + u)
+	if g.current {
+		return g.byteGrid != nil && g.byteGrid[idx] != 0
+	}
+	return g.wordMask[idx]&g.bit != 0
 }
 
 // sample projects one world point and tests the mode-selected source

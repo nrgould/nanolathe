@@ -793,6 +793,10 @@ func (s *Service) rebuildTargetRegistry(tick uint32, owner uint8, w *units.World
 	pri := r.primary[p][:0] // both lists are cleared at every rebuild [06 §3.1]
 	sec := r.secondary[p][:0]
 	r.walkScratch = w.AppendLive(r.walkScratch[:0]) // pool slot ascending [06 §3.1] (I1)
+	// The walk writes no visibility state, so the owner's predicate is
+	// prepared once for every candidate; each answer is still
+	// directlyVisibleAtRebuild's [06 §3.1][03 §3.2].
+	query := vis.UnitQueryFor(visibility.PlayerID(owner))
 	for _, u := range r.walkScratch {
 		if u == nil || !u.Alive || u.Dying {
 			continue // alive bit set, death latch clear [06 §3.1]
@@ -806,10 +810,16 @@ func (s *Service) rebuildTargetRegistry(tick uint32, owner uint8, w *units.World
 		if registryOwnerDeclaresAllianceWithCandidate(owner, u.Owner, econ) {
 			continue // neither hostile nor own: skipped entirely [06 §3.1]
 		}
-		if u.Flags&units.ImmunityStatus == 0 && directlyVisibleAtRebuild(owner, u, vis) {
-			pri = append(pri, u.Handle) // unit-array order [06 §3.1] (I1)
+		// One status read serves both tests: it is a pure read of the
+		// owner's perspective, and nothing between the two writes it.
+		status := perspectiveStatus(vis, owner, u)
+		if u.Flags&units.ImmunityStatus == 0 && vis != nil {
+			t := visibilityTarget(u, status)
+			if query.Visible(&t) {
+				pri = append(pri, u.Handle) // unit-array order [06 §3.1] (I1)
+			}
 		}
-		if perspectiveStatus(vis, owner, u)&visibility.SeenBit != 0 {
+		if status&visibility.SeenBit != 0 {
 			sec = append(sec, u.Handle) // the same order, independent test
 		}
 	}
@@ -820,7 +830,8 @@ func (s *Service) rebuildTargetRegistry(tick uint32, owner uint8, w *units.World
 
 // directlyVisibleAtRebuild is the primary list's direct-visibility predicate
 // [06 §3.1], evaluated for one OBSERVING PLAYER — the registry owner — and one
-// candidate, at the rebuild and nowhere else.
+// candidate. The rebuild asks the same question through a UnitQuery prepared
+// once per walk; this one-candidate form is what the tests lock it to.
 //
 // It delegates the section's ordered owner, cloak, sonar, water and four-probe
 // checks to visibility.Target, populated from the candidate's definition box.
