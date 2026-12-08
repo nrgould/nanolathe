@@ -120,22 +120,16 @@ func (w *World) StepPostCOBStatus(handle pool.Handle, tick uint32) {
 // and still Alive, needing slot-end death handling finalization
 // [01 §4.4][04 R-MOV-03 §1]. After FinalizeDeath it returns false because the
 // slot is freed [P0-16 §3.4].
+//
+// The sweep asks it for every unit it visits and almost none is Dying, so the
+// test reads the slot's record first and is kept small enough to inline. The
+// pool's alive test comes last; a handle of zero or out of range fails it.
 func (w *World) NeedsDeathFinalization(handle pool.Handle) bool {
-	if w == nil || w.pool == nil || handle == 0 {
+	if w == nil || int(handle) >= len(w.units) {
 		return false
 	}
-	if !w.pool.Alive(handle) {
-		return false
-	}
-	idx := int(handle)
-	if idx < 0 || idx >= len(w.units) {
-		return false
-	}
-	u := w.units[idx]
-	if u == nil || !u.Alive {
-		return false
-	}
-	return u.Dying
+	u := w.units[handle]
+	return u != nil && u.Dying && u.Alive && w.pool.Alive(handle)
 }
 
 // FinalizeDeath performs slot-end death handling and ledger cleanup finalization
