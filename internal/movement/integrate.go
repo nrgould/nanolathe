@@ -735,7 +735,13 @@ func (p *pathProvider) stagedRequest(h pool.Handle) (path.Request, int, bool) {
 	return path.Request{}, 0, false
 }
 
+// Cancel drops unit's staged request, if it has one. Every unit with no move
+// cancels each tick, so the staged index answers the usual case, a unit with
+// nothing staged, before any player's map is consulted.
 func (p *pathProvider) Cancel(unit pool.Handle) bool {
+	if !p.isStaged(int(unit)) {
+		return false
+	}
 	for player := range p.requests {
 		if _, ok := p.requests[player][unit]; ok {
 			p.dropRequest(player, unit)
@@ -745,6 +751,9 @@ func (p *pathProvider) Cancel(unit pool.Handle) bool {
 	return false
 }
 func (p *pathProvider) HasRequest(unit pool.Handle) bool {
+	if !p.isStaged(int(unit)) {
+		return false
+	}
 	for player := range p.requests {
 		if _, ok := p.requests[player][unit]; ok {
 			return true
