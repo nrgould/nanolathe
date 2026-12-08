@@ -1249,21 +1249,42 @@ func (v *VM) markAnimationDirty(piece int) {
 // The tick denominator is the immutable constant 30, fixed at process
 // startup and not derived per tick [04 §4.6].
 // Division truncates toward zero (Go int64 / matches) per I3 [04 §4.6]; no remainder carry; -100/30 is -3.
+//
+// Two storage shortcuts keep the pass cheap without changing its result.
+// A piece whose three axes are all at rest (no move in flight, zero rotation
+// speed, zero spin acceleration, turn not busy) would only have its busy flag
+// reduced to false, so it is reduced directly and its axis blocks skipped.
+// Pose writes go straight to the piece record, and the script setter's cache
+// gate [03 R-COMP-01 §4] is applied once per piece with the number of axes
+// that changed: each changed axis of a cached piece adds one to both cache
+// counters, exactly as one setter call per axis does. The flag record is read
+// once per pass because nothing in the pass writes it.
 func (v *VM) interpolate(delta int) {
 	if delta == 0 || !v.dirty || len(v.anims) == 0 {
 		return
 	}
 	v.dirty = false
+	var flags []uint8
+	flagsRead := false
 	// Deterministic iteration: pieces ascending (I1) [04 §4.2]; axis 0..2.
 	for p := range v.anims {
 		if p >= len(v.Pieces) {
 			continue
 		}
+		axes := &v.anims[p].axes
+		if axes[0].atRest() && axes[1].atRest() && axes[2].atRest() {
+			if p < len(v.pieceBusy) {
+				v.pieceBusy[p] = false
+			}
+			continue
+		}
 		if p < len(v.pieceBusy) {
 			v.pieceBusy[p] = false
 		}
+		pose := &v.Pieces[p]
+		changed := uint64(0)
 		for axis := 0; axis < 3; axis++ {
-			anim := &v.anims[p].axes[axis]
+			anim := &axes[axis]
 			// Move block, first of the three per-axis blocks [04 §4.6].
 			// The per-tick step was already divided by the tick denominator
 			// when the move was issued (speed/30, truncated); no remainder
@@ -1277,14 +1298,17 @@ func (v *VM) interpolate(delta int) {
 					// Translation arithmetic wraps before the signed arrival test;
 					// stored speed selects its direction even for negative script
 					// speeds [04 §4.6].
-					next := int32(v.Pieces[p].Trans[axis].Raw()) + anim.moveSpeed*int32(delta)
+					next := int32(pose.Trans[axis].Raw()) + anim.moveSpeed*int32(delta)
 					if (anim.moveSpeed > 0 && next >= anim.moveTarget) ||
 						(anim.moveSpeed < 0 && next <= anim.moveTarget) {
 						next = anim.moveTarget
 						anim.moveBusy = false
 						anim.moveSpeed = 0
 					}
-					v.setPieceTrans(p, axis, fixedFromRaw(int64(next)))
+					if value := fixedFromRaw(int64(next)); pose.Trans[axis] != value {
+						pose.Trans[axis] = value
+						changed++
+					}
 				}
 			}
 			// Acceleration-ramp block, second of the three, then rotation/spin
@@ -1309,7 +1333,11 @@ func (v *VM) interpolate(delta int) {
 				if anim.turnSpeed != 0 {
 					step := int64(anim.turnSpeed) * int64(delta) // already trunc(speed/30) [04 §4.6]
 					if step != 0 {
-						v.setPieceAngle(p, axis, v.Pieces[p].GetAngle(axis)+uint16(step)) // wraps [03 §2.4] C22 (I2)
+						cur := pose.GetAngle(axis)
+						if value := cur + uint16(step); value != cur { // wraps [03 §2.4] C22 (I2)
+							pose.SetAngle(axis, value)
+							changed++
+						}
 					}
 				}
 				// The spin marker survives stop-spin; only turn or turn-now replaces it [04 §4.6].
@@ -1319,7 +1347,7 @@ func (v *VM) interpolate(delta int) {
 				if anim.turnSpeed == 0 {
 					anim.turnBusy = false
 				} else {
-					cur := v.Pieces[p].GetAngle(axis) // [03 §2.4] C21 uint16
+					cur := pose.GetAngle(axis) // [03 §2.4] C21 uint16
 					target := anim.turnTarget
 					if cur == target {
 						anim.turnBusy = false
@@ -1339,22 +1367,39 @@ func (v *VM) interpolate(delta int) {
 						} else {
 							remaining = int64(uint16(cur - target))
 						}
+						var value uint16
 						if remaining <= mag {
-							v.setPieceAngle(p, axis, target) // snap on inclusive arrival [04 §4.6]
+							value = target // snap on inclusive arrival [04 §4.6]
 							anim.turnBusy = false
 							anim.turnSpeed = 0
 						} else if anim.turnSpeed > 0 {
-							v.setPieceAngle(p, axis, uint16(int64(cur)+mag))
+							value = uint16(int64(cur) + mag)
 						} else {
-							v.setPieceAngle(p, axis, uint16(int64(cur)-mag))
+							value = uint16(int64(cur) - mag)
+						}
+						if value != cur {
+							pose.SetAngle(axis, value)
+							changed++
 						}
 					}
 				}
 			}
 		}
+		if changed != 0 {
+			// The setter's cache gate: a pose change discards the cached image
+			// only while this piece is cached [03 R-COMP-01 §4].
+			if !flagsRead {
+				flags = v.renderPieceFlags()
+				flagsRead = true
+			}
+			if p < len(flags) && flags[p]&0x02 != 0 {
+				v.cacheValidityRevision += changed
+				v.cacheRevision += changed
+			}
+		}
 		if p < len(v.pieceBusy) {
 			for axis := 0; axis < 3; axis++ {
-				anim := &v.anims[p].axes[axis]
+				anim := &axes[axis]
 				if anim.moveBusy || anim.turnSpeed != 0 || anim.spinAccel != 0 {
 					v.pieceBusy[p] = true
 					v.dirty = true
@@ -1363,6 +1408,13 @@ func (v *VM) interpolate(delta int) {
 			}
 		}
 	}
+}
+
+// atRest reports an axis the piece pass would leave untouched: no move in
+// flight, no rotation speed or spin ramp, and turn already not busy. The pass
+// would only recompute turnBusy to the false it already holds [04 §4.6].
+func (a *axisAnim) atRest() bool {
+	return !a.moveBusy && a.turnSpeed == 0 && a.spinAccel == 0 && !a.turnBusy
 }
 
 // fixedFromRaw converts raw int64 to Fixed (16.16).
