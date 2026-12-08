@@ -169,7 +169,7 @@ func (s *System) goalSealedFrom(u *units.Unit, goal path.Goal, frontier int32) b
 	bounds := path.Rect{Max: path.Cell{X: s.Terrain.CellW - 1, Z: s.Terrain.CellH - 1}}
 	var probe path.GoalSealedProbe
 	probe, s.unreachableGoals = path.ProbeGoalSealed(start, goal, true, bounds, func(c path.Cell) uint8 {
-		return layer.staticPassable(c.X, c.Z, footX, footZ, owner, learned)
+		return layer.staticPassableWitnessed(c.X, c.Z, footX, footZ, owner, learned)
 	}, s.unreachableGoals)
 	if !probe.Sealed {
 		return false
@@ -215,6 +215,19 @@ func (l *ClassLayer) staticPassable(x, z int32, footX, footZ int16, player uint8
 // own reading of its requester's footprint, nil for the shared layer's
 // (own_footprint.go).
 func (l *ClassLayer) staticPassableKeeping(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain, keep func(id int) bool, own *ownFootprint) uint8 {
+	return l.staticRead(x, z, footX, footZ, player, learned, keep, own, false)
+}
+
+// staticPassableWitnessed is staticPassable for the goal-sealed probe, which
+// re-reads the same blocked anchors on every call. The answer is the same;
+// the re-read tests first the footprint cell that blocked this anchor last
+// time (ClassLayer.witness). It writes that hint, so only the simulation
+// goroutine may call it: a parallel path batch's readers use the others.
+func (l *ClassLayer) staticPassableWitnessed(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain) uint8 {
+	return l.staticRead(x, z, footX, footZ, player, learned, nil, nil, true)
+}
+
+func (l *ClassLayer) staticRead(x, z int32, footX, footZ int16, player uint8, learned *LearnedTerrain, keep func(id int) bool, own *ownFootprint, witnessed bool) uint8 {
 	v := l.passableOwn(x, z, footX, footZ, player, own)
 	if v == LayerUnmapped && learned != nil {
 		if bx, bz := mappingTile(x, z, footX, footZ); learned.Known(bx, bz, player) {
@@ -234,17 +247,61 @@ func (l *ClassLayer) staticPassableKeeping(x, z int32, footX, footZ int16, playe
 	if x+fx >= l.W || z+fz >= l.H {
 		return LayerBlocked // the restamp's own edge bound
 	}
+	if witnessed && fx*fz < 256 {
+		if l.witnessedBlocked(x, z, fx, fz) {
+			return LayerBlocked
+		}
+		return LayerSteep
+	}
 	for cz := z; cz < z+fz; cz++ {
 		for cx := x; cx < x+fx; cx++ {
-			if l.Profile.classifyCell(l.Terrain, cx, cz) == ClassBlocked {
+			if l.staticCellBlocked(cx, cz, keep) {
 				return LayerBlocked
-			}
-			if l.Grid != nil {
-				if id, ok := l.Grid.OccupantAt(Cell{X: cx, Z: cz}); ok && (l.movers == nil || !l.movers.HasMover(pool.Handle(id)) || keep != nil && keep(id)) {
-					return LayerBlocked
-				}
 			}
 		}
 	}
 	return LayerSteep
+}
+
+// staticCellBlocked is the re-read's test of one footprint cell: blocked
+// ground, an occupant with no mover, or a mobile occupant keep names.
+func (l *ClassLayer) staticCellBlocked(cx, cz int32, keep func(id int) bool) bool {
+	if l.Profile.classifyCell(l.Terrain, cx, cz) == ClassBlocked {
+		return true
+	}
+	if l.Grid != nil {
+		if id, ok := l.Grid.OccupantAt(Cell{X: cx, Z: cz}); ok && (l.movers == nil || !l.movers.HasMover(pool.Handle(id)) || keep != nil && keep(id)) {
+			return true
+		}
+	}
+	return false
+}
+
+// witnessedBlocked is the mover-transparent re-read of one anchor inside the
+// restamp bound, whose footprint has fewer than 256 cells. An anchor is
+// blocked when any footprint cell is, so the cell that blocked it last time
+// is tested first, as it stands now; when that cell no longer blocks, every
+// cell is read as the plain re-read reads them. The remembered cell decides
+// only which cell is read first, never the answer, so nothing has to keep it
+// current.
+func (l *ClassLayer) witnessedBlocked(x, z, fx, fz int32) bool {
+	if l.witness == nil {
+		l.witness = make([]uint8, int(l.W)*int(l.H))
+	}
+	slot := &l.witness[z*l.W+x]
+	if w := int32(*slot); w != 0 {
+		if l.staticCellBlocked(x+(w-1)%fx, z+(w-1)/fx, nil) {
+			return true
+		}
+	}
+	for dz := int32(0); dz < fz; dz++ {
+		for dx := int32(0); dx < fx; dx++ {
+			if l.staticCellBlocked(x+dx, z+dz, nil) {
+				*slot = uint8(dz*fx + dx + 1)
+				return true
+			}
+		}
+	}
+	*slot = 0
+	return false
 }

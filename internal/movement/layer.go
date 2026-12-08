@@ -114,6 +114,12 @@ type ClassLayer struct {
 	// pool slot-ascending and reads it by handle, never by iterating it [I1].
 	commits []commitWord
 
+	// witness remembers, per anchor, one more than the index of the footprint
+	// cell that blocked the goal-sealed probe's last re-read of it, zero when
+	// none did (witnessedBlocked). A hint for which cell to read first:
+	// derived, never saved, and written only by the simulation goroutine.
+	witness []uint8
+
 	// fullStamps counts how many times this layer has been rebuilt end to end
 	// by stampAll. It is a HOST diagnostic and nothing else: no simulation
 	// branch reads it, it consumes no random draw, and a host samples it

@@ -3454,7 +3454,13 @@ in 1,800 ticks for four fleas at one dead end).
    the terrain and feature chain and from building occupancy (an occupant
    with no mover) over its footprint, inside the restamp's edge bound
    [04 R-PATH-01 §2][04 R-PATH-01 §14][04 R-SLOPE-01 §3]. Every mobile
-   occupant — ally or enemy, parked or moving — is transparent. The probe is
+   occupant — ally or enemy, parked or moving — is transparent. The probe
+   asks about the same blocked anchors on every visit, so its re-read tests
+   first the footprint cell that blocked the anchor last time, as that cell
+   stands now, and reads the whole footprint only when it no longer blocks
+   (`ClassLayer.witnessedBlocked`). The remembered cell changes which cell is
+   read first and never the answer, so nothing keeps it current and it is
+   never saved. The probe is
    *sealed* when the wall follow closes its loop (the cursors meet) or
    exhausts every sector without touching a goal cell, reaching its target or
    entering the goal's zero-heuristic band. A sealed probe records a
