@@ -196,6 +196,7 @@ func TestVisibilityCheckpointOrderExclusionsAndPurity(t *testing.T) {
 	s.sensorIndex = sensorCandidateIndex{
 		enabled: true, forceExhaustive: true, minX: 37, minZ: 38, width: 39, height: 40,
 		heads: []int{41}, counts: []int{42}, next: []int{43}, order: []int{44}, candidates: []int{45},
+		marks: []uint64{46},
 	}
 	before := cloneVisibilityCheckpointFixture(s)
 	for i := 0; i < 3; i++ {
@@ -357,5 +358,6 @@ func cloneVisibilityCheckpointFixture(s *Service) *Service {
 	out.sensorIndex.next = slices.Clone(s.sensorIndex.next)
 	out.sensorIndex.order = slices.Clone(s.sensorIndex.order)
 	out.sensorIndex.candidates = slices.Clone(s.sensorIndex.candidates)
+	out.sensorIndex.marks = slices.Clone(s.sensorIndex.marks)
 	return &out
 }

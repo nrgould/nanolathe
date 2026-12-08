@@ -1,6 +1,6 @@
 package visibility
 
-import "sort"
+import "math/bits"
 
 // sensorIndexCellRaw is the established 128-world-unit sensor index cell,
 // represented in raw 16.16 coordinates [03 R-VIS-01 §5].
@@ -28,6 +28,9 @@ type sensorCandidateIndex struct {
 	next       []int
 	order      []int
 	candidates []int
+	// marks holds one bit per input index. It is all zero between queries:
+	// candidatesFor clears every word it reads while emitting.
+	marks []uint64
 }
 
 // rebuild takes the supplied sensor snapshot as its sole position source. It
@@ -102,6 +105,13 @@ func (x *sensorCandidateIndex) rebuild(units []SensorUnit) {
 	} else {
 		x.next = x.next[:len(units)]
 	}
+	words := (len(units) + 63) >> 6
+	if cap(x.marks) < words {
+		x.marks = make([]uint64, words)
+	} else {
+		x.marks = x.marks[:words]
+		clear(x.marks)
+	}
 	if cap(x.candidates) < len(units) {
 		x.candidates = make([]int, 0, len(units))
 	} else {
@@ -110,7 +120,7 @@ func (x *sensorCandidateIndex) rebuild(units []SensorUnit) {
 	x.minX, x.minZ = minX, minZ
 	x.width, x.height = width, height
 	// Link in reverse so each individual cell already yields ascending input
-	// indexes. Queries sort only when they combine more than one cell.
+	// indexes: a cell's head is its lowest index.
 	for i := len(units) - 1; i >= 0; i-- {
 		cx := int((units[i].X.Raw() - minX) / sensorIndexCellRaw)
 		cz := int((units[i].Z.Raw() - minZ) / sensorIndexCellRaw)
@@ -190,14 +200,36 @@ func (x *sensorCandidateIndex) candidatesFor(source *SensorUnit, radius int32) [
 		return x.order
 	}
 	x.candidates = x.candidates[:0]
+	// Each cell's list is already ascending; several cells are combined by
+	// marking their members in a per-input bitset and reading it back in
+	// index order. That yields exactly the sorted union without a comparison
+	// sort, and reading a word clears it so the bitset is zero again.
+	lo, hi := len(x.order), -1
 	for z := minCellZ; z <= maxCellZ; z++ {
 		for cell := z*x.width + minCellX; cell <= z*x.width+maxCellX; cell++ {
-			for i := x.heads[cell]; i >= 0; i = x.next[i] {
-				x.candidates = append(x.candidates, i)
+			i := x.heads[cell]
+			if i < 0 {
+				continue
+			}
+			if i < lo {
+				lo = i
+			}
+			for ; i >= 0; i = x.next[i] {
+				x.marks[i>>6] |= 1 << uint(i&63)
+				if i > hi {
+					hi = i
+				}
 			}
 		}
 	}
-	sort.Ints(x.candidates)
+	for w := lo >> 6; w <= hi>>6 && hi >= 0; w++ {
+		word := x.marks[w]
+		x.marks[w] = 0
+		for word != 0 {
+			x.candidates = append(x.candidates, w<<6+bits.TrailingZeros64(word))
+			word &= word - 1
+		}
+	}
 	return x.candidates
 }
 
