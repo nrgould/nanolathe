@@ -501,6 +501,10 @@ func (s *Session) init() {
 		s.done, s.resultStatus, s.notified = true, StatusRejected, StatusRejected
 		return
 	}
+	// stamped is the smallest rectangle holding every goal cell stamped
+	// below, for the ray's marking (rayMark).
+	var stamped Rect
+	anyStamped := false
 	for _, c := range s.cfg.Goal.Enumerate(nil) {
 		dx, dz := int64(c.X)-int64(s.cfg.Start.X), int64(c.Z)-int64(s.cfg.Start.Z)
 		dist := dx*dx + dz*dz
@@ -509,6 +513,12 @@ func (s *Session) init() {
 		}
 		if !s.cfg.HasBounds || InBounds(c, s.cfg.Bounds) {
 			s.touch(c, entry{status: 4, dir: DirNone})
+			if !anyStamped {
+				stamped, anyStamped = Rect{Min: c, Max: c}, true
+			} else {
+				stamped.Min.X, stamped.Min.Z = min(stamped.Min.X, c.X), min(stamped.Min.Z, c.Z)
+				stamped.Max.X, stamped.Max.Z = max(stamped.Max.X, c.X), max(stamped.Max.Z, c.Z)
+			}
 		}
 	}
 	if s.cfg.Goal.StartSatisfied(s.cfg.Start) {
@@ -528,13 +538,7 @@ func (s *Session) init() {
 		// PassableValue.
 		memo := rayMemo{read: s.passValue, open: open, hasBounds: s.cfg.HasBounds, bounds: s.cfg.Bounds}
 		r := walkRay(s.cfg.Start, s.nearest, memo.passable, s.cfg.Goal, s.scale, func(c Cell, d uint8, _ bool) bool {
-			sl := s.entries.slotOf(c)
-			e := s.entries.load(sl, c)
-			goal := e.status&4 != 0
-			e.status |= 8
-			e.dir = d
-			s.entries.store(sl, c, e)
-			return goal
+			return s.rayMark(c, d, stamped, anyStamped)
 		})
 		s.setupSteps = r.steps
 		s.tolerance, s.hasTolerance = r.best, true
