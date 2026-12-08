@@ -113,6 +113,7 @@ func TestCheckpointVMExcludesScratchAndPresentation(t *testing.T) {
 	vm.diagnostics = []string{"authored diagnostic"}
 	vm.diagsDropped++
 	vm.pieceBusy[0] = true
+	vm.allAnimLive() // the piece pass's visiting set is derived scratch
 	vm.Pieces[0].Hidden, vm.Pieces[0].DontCache = true, true
 	vm.Pieces[0].DontShade, vm.Pieces[0].DontShadow = true, true
 	if !bytes.Equal(before, checkpointVMBytes(t, vm)) {

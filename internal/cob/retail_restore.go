@@ -112,6 +112,7 @@ func RetailScriptRestore(v *VM, image []byte) error {
 	copy(v.statics, statics)
 	v.activeThreadCount = active
 	v.dirty = dirty
+	v.allAnimLive() // every restored piece is busy until the next pass reduces it
 	for p := range pieces {
 		v.anims[p] = pieces[p].anim
 		if p < len(v.pieceBusy) {
