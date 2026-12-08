@@ -134,6 +134,17 @@ func (v *VM) BindRenderFlagHandlersWithPendingCheckpointBinding(get func() []uin
 	return r
 }
 
+// BindRenderFlagViewWithPendingCheckpointBinding is the view form of the
+// mapped handlers above: the same receipt and operands, with the getter
+// built from view as BindRenderFlagView builds it (§16.3.55).
+func (v *VM) BindRenderFlagViewWithPendingCheckpointBinding(view []uint8, set func(int, uint8, bool) bool, flags []uint8, pieceMap []int, authority *checkpoint.BindingAuthority) *CheckpointVMInstallation {
+	r := v.BindRenderFlagHandlersWithPendingCheckpointBinding(renderFlagViewGetter(view), set, flags, pieceMap, authority)
+	if v != nil {
+		v.renderFlagView, v.renderFlagViewBound = view, true
+	}
+	return r
+}
+
 // BindStrictWithCheckpointBinding stamps the copied reader before PreCreate
 // can replace it. All ordinary binding work and callback order remain in the
 // shared implementation. Failed creation supplies no sealable result (§16.3.55).
