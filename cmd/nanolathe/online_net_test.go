@@ -588,6 +588,26 @@ func TestOnlineNetTimingLine(t *testing.T) {
 	if _, ok := n.timingLine(sess, start, 20, 60, mem); ok {
 		t.Fatal("the first call opens a period and reports nothing")
 	}
+	// One pump of two ticks, scaled so the period's 600 ticks read as round
+	// figures: 600 ms of units, 150 ms of orders and a 60 ms tail in each.
+	// The hour after the pump's end belongs to no phase.
+	clock := start
+	n.now = func() time.Time { return clock }
+	n.watchPhases(sess)
+	n.beginPump()
+	for range 2 {
+		clock = clock.Add(600 * time.Millisecond)
+		sess.PhaseObserver("phase2-units", 0)
+		clock = clock.Add(150 * time.Millisecond)
+		sess.PhaseObserver("phase5-orders", 0)
+		clock = clock.Add(60 * time.Millisecond)
+		if err := n.Acknowledge(0, [32]byte{}, false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.endPump()
+	clock = clock.Add(time.Hour)
+	sess.PhaseObserver("phase2-units", 0)
 	for i := 1; i <= 300; i++ {
 		at := start.Add(time.Duration(i) * onlineTimingEvery / 300)
 		n.noteSimulation(8 * time.Millisecond)
@@ -602,7 +622,7 @@ func TestOnlineNetTimingLine(t *testing.T) {
 	if !ok {
 		t.Fatal("no line after a full period")
 	}
-	for _, want := range []string{"tick 601, speed 20: 60.0 ticks/s", "sim 4.0 ms/tick of 16.7, longest pump 8 ms", "60 fps", "Player 1 (You) behind up to 0, held 0.0 s", "Player 2 behind up to 30, held 5.0 s"} {
+	for _, want := range []string{"tick 601, speed 20: 60.0 ticks/s", "sim 4.0 ms/tick of 16.7, longest pump 8 ms; phases units 2.0, orders 0.5, tail 0.2, ack 0.0; 60 fps", "Player 1 (You) behind up to 0, held 0.0 s", "Player 2 behind up to 30, held 5.0 s"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("timing line %q lacks %q", line, want)
 		}
@@ -612,7 +632,7 @@ func TestOnlineNetTimingLine(t *testing.T) {
 		t.Fatal("a line before the next period is due")
 	}
 	line, _ = n.timingLine(sess, at.Add(onlineTimingEvery), 20, 60, mem)
-	if !strings.Contains(line, "Player 2 behind up to 1, held 0.0 s") || strings.Contains(line, "sim ") {
+	if !strings.Contains(line, "Player 2 behind up to 1, held 0.0 s") || strings.Contains(line, "sim ") || strings.Contains(line, "phases ") {
 		t.Fatalf("the next period repeats the last one: %q", line)
 	}
 }

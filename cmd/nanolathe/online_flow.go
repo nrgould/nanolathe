@@ -874,6 +874,7 @@ func (g *gameShell) enterOnlineBattle(p *onlinePrepared, conn lockstep.Client, c
 		openingReady = c.OpeningReady
 	}
 	stats := newOnlineNetStats(conn, sess.LocalOwner, humans)
+	stats.watchPhases(sess)
 	driver, err := lockstep.NewPacedDriver(sess, stats)
 	if err != nil {
 		_ = conn.Close()
@@ -897,7 +898,7 @@ func (g *gameShell) enterOnlineBattle(p *onlinePrepared, conn lockstep.Client, c
 	g.importedRetailBattle, g.lastBattleSurvival = false, false
 	g.pendingDetail = p.detail
 	g.commitBattleCandidate(battle)
-	battle.multiplayer = &battleMultiplayer{driver: driver, completed: driver.Completed, net: stats, openingReady: openingReady, views: views}
+	battle.multiplayer = &battleMultiplayer{driver: driver, completed: driver.Completed, net: stats, room: code, openingReady: openingReady, views: views}
 	battle.roomContent, p.roomFS = p.roomFS, nil
 	if views != nil {
 		// A spectator's result is no seat's: the overlay stays down, as in a

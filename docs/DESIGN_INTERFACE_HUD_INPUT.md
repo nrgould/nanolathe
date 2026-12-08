@@ -5136,6 +5136,10 @@ leave while the others play on. Leaving the battle or its result returns to
 the chooser, which says whether the game ended, stopped (with the
 transport's reason) or was left.
 
+In an online battle entered from a lobby `+room` posts the room's code again
+as a message on this machine, "Online game _code_"; the entry notice shows
+it only once.
+
 In an online battle `+net`, or the FPS display, shows a network overlay at the
 top left of the world view, below the resource strip, in the side's console
 face. Its first line gives the executed tick, the ticks executed in the last
@@ -5179,7 +5183,10 @@ the connection's traffic in and out (bytes and messages) and the stalls.
 Every ten seconds of the match it also prints a timing line, so a log
 shows which machine slowed a match and when: the room's speed, ticks per
 second and stalls over those ten seconds; this machine's pump time per tick
-beside the tick budget at that speed, and its longest pump; the presented
+beside the tick budget at that speed, and its longest pump; after "phases",
+the six parts of the pump that took longest, in milliseconds per tick: the
+executor's phases by name, "tail" for what follows a tick's last phase
+(publication and the checksum) and "ack" for the acknowledgement; the presented
 frame rate; the live unit count; the Go heap and GC pauses; and, from the
 relay's report, how far each seat fell behind and how long the relay held
 the match for it. All of these are host timings; nothing reaches the

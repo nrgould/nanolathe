@@ -33,6 +33,9 @@ type battleMultiplayer struct {
 	completed func() bool // Hosted results wait for explicit relay agreement.
 	// net measures a hosted battle for the overlay and the summary.
 	net *onlineNetStats
+	// room is the lobby's room code, empty for a battle entered without a
+	// lobby; +room posts it again (battle_chat_commands.go).
+	room string
 	// dropped holds the presentation events of ticks a hidden page ran,
 	// between a background pump and the next (pumpBackground).
 	dropped []frame.EventView
@@ -320,12 +323,20 @@ func (b *battleSession) pumpMultiplayerTicks(cl *client.Client) {
 	}
 	b.drainGroupOutbox()
 	if r := b.sim; r != nil {
-		r.pending = &simRun{sess: b.sess, pump: b.multiplayer.driver.Pump}
+		r.pending = &simRun{sess: b.sess, pump: b.multiplayer.pump}
 		return
 	}
 	started := time.Now()
-	advanced, err := b.multiplayer.driver.Pump()
+	advanced, err := b.multiplayer.pump()
 	b.finishMultiplayerPump(cl, advanced, err, time.Since(started))
+}
+
+// pump runs the driver's pump inside the timing line's phase clock
+// (onlinePhaseTimes).
+func (m *battleMultiplayer) pump() (bool, error) {
+	m.net.beginPump()
+	defer m.net.endPump()
+	return m.driver.Pump()
 }
 
 // finishMultiplayerPump is the game goroutine's part of a pump, with the

@@ -61,7 +61,13 @@ func verifyReplay(data []byte, cs *contentSet) (replayVerification, error) {
 	if err != nil {
 		return v, err
 	}
-	if _, err := installHeadlessModelTextureRegistry(sess, cs.unmappedMount, cs.presentation.TeamLogos); err != nil {
+	// A recorded room binds its models from the room's content, as the
+	// recording seats' battles did (§16.8).
+	models := cs.unmappedMount
+	if room := roomModelMount(roomFS); room != nil {
+		models = room
+	}
+	if _, err := installHeadlessModelTextureRegistry(sess, models, cs.presentation.TeamLogos); err != nil {
 		return v, err
 	}
 	if sess.Features != nil {

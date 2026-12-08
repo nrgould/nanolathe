@@ -438,3 +438,21 @@ func TestOnlineOptionsGameSpeedAsksTheRelay(t *testing.T) {
 		t.Fatal("the knob changed the local clock of an online battle")
 	}
 }
+
+// +room posts the lobby's room code on this machine again, and nothing for a
+// battle entered without a lobby.
+func TestOnlineRoomCommandPostsTheCode(t *testing.T) {
+	b, _, _ := chatTestBattle(t)
+	b.commitLocalChat("+room")
+	for _, line := range chatLines(b) {
+		if strings.HasPrefix(line.Text, "Online game") || strings.Contains(line.Text, "unavailable") {
+			t.Fatalf("+room without a code posted %q", line.Text)
+		}
+	}
+	b.multiplayer.room = "KQ7M"
+	b.commitLocalChat("+room")
+	lines := chatLines(b)
+	if len(lines) < 2 || lines[len(lines)-2].Text != "Online game KQ7M" {
+		t.Fatalf("+room posted %+v", lines)
+	}
+}

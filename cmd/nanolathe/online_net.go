@@ -8,6 +8,7 @@ package main
 // simulation [I6].
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"math"
@@ -116,6 +117,7 @@ type onlineNetStats struct {
 	observed         time.Time
 	periodGCs        uint32
 	periodGCPause    time.Duration
+	phases           onlinePhaseTimes
 }
 
 type onlineAssigned struct {
@@ -545,6 +547,99 @@ func (n *onlineNetStats) observeHolding(now time.Time) {
 	}
 }
 
+// onlinePhaseTimes is the period's pump time by simulation phase, for the
+// timing line. The session's host phase observer stamps each phase boundary
+// [01 §4.4]; the time from a tick's last phase to its acknowledgement, which
+// is its sharing, result, publication and checksum, is the tail, and the
+// acknowledgement's own write is the ack. A pump writes it on the goroutine
+// it runs on and the game goroutine reads it between pumps, after the join
+// (finishMultiplayerPump). Host timing only [I6].
+type onlinePhaseTimes struct {
+	names  [16]string
+	totals [16]time.Duration
+	used   int
+	last   time.Time // the last boundary; zero outside a pump
+}
+
+// add gives the time since the last boundary to name.
+func (p *onlinePhaseTimes) add(name string, now time.Time) {
+	if p.last.IsZero() {
+		return
+	}
+	i := 0
+	for i < p.used && p.names[i] != name {
+		i++
+	}
+	if i == p.used {
+		if p.used == len(p.names) {
+			i--
+		} else {
+			p.names[i] = name
+			p.used++
+		}
+	}
+	p.totals[i] += now.Sub(p.last)
+	p.last = now
+}
+
+// write appends the costliest phases in milliseconds per tick, most first.
+// A phase is named by its part after the registry's ordinal.
+func (p *onlinePhaseTimes) write(b *strings.Builder, ticks int) {
+	order := make([]int, p.used)
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, c int) int { return cmp.Compare(p.totals[c], p.totals[a]) })
+	for n, i := range order[:min(len(order), onlineTimingPhases)] {
+		sep := ", "
+		if n == 0 {
+			sep = "; phases "
+		}
+		name := p.names[i]
+		if _, after, ok := strings.Cut(name, "-"); ok && strings.HasPrefix(name, "phase") {
+			name = after
+		}
+		fmt.Fprintf(b, "%s%s %.1f", sep, name, millis(p.totals[i])/float64(ticks))
+	}
+}
+
+// onlineTimingPhases is how many phases a timing line names.
+const onlineTimingPhases = 6
+
+// beginPump and endPump bracket one pump for the phase times, so the time
+// between pumps is no phase's.
+func (n *onlineNetStats) beginPump() {
+	if n != nil {
+		n.phases.last = n.now()
+	}
+}
+
+func (n *onlineNetStats) endPump() {
+	if n != nil {
+		n.phases.last = time.Time{}
+	}
+}
+
+// watchPhases puts the phase times on sess's host phase observer, ahead of
+// any observer already there.
+func (n *onlineNetStats) watchPhases(sess *session.Session) {
+	previous := sess.PhaseObserver
+	sess.PhaseObserver = func(phase string, tick uint32) {
+		n.phases.add(phase, n.now())
+		if previous != nil {
+			previous(phase, tick)
+		}
+	}
+}
+
+// Acknowledge closes a tick's tail and times the acknowledgement's write.
+func (n *onlineNetStats) Acknowledge(tick uint32, checksum [32]byte, ended, final bool) error {
+	n.phases.add("tail", n.now())
+	err := n.Client.Acknowledge(tick, checksum, ended, final)
+	n.phases.add("ack", n.now())
+	return err
+}
+
 // noteSimulation adds one pump's wall time to the period's simulation cost.
 func (n *onlineNetStats) noteSimulation(d time.Duration) {
 	if n == nil {
@@ -609,6 +704,7 @@ func (n *onlineNetStats) timingLine(sess *session.Session, now time.Time, speed 
 			n.stalls-n.periodStalls, (n.stalled - n.periodStalled).Seconds())
 		if n.simTicks > 0 {
 			fmt.Fprintf(&b, "; sim %.1f ms/tick of %.1f, longest pump %.0f ms", millis(n.simTotal)/float64(n.simTicks), budget, millis(n.simMax))
+			n.phases.write(&b, n.simTicks)
 		}
 		fmt.Fprintf(&b, "; %.0f fps; %d units; heap %s of %s, %d GCs paused %.1f ms",
 			fps, onlineLiveUnits(sess), onlineBytes(m.heap), onlineBytes(m.sys), m.gcs-n.periodGCs, millis(m.gcPause-n.periodGCPause))
@@ -620,6 +716,7 @@ func (n *onlineNetStats) timingLine(sess *session.Session, now time.Time, speed 
 	n.period, n.periodTick = now, tick
 	n.periodStalls, n.periodStalled = n.stalls, n.stalled
 	n.simTotal, n.simMax, n.simTicks = 0, 0, 0
+	n.phases = onlinePhaseTimes{}
 	clear(n.behind)
 	clear(n.held)
 	n.periodGCs, n.periodGCPause = m.gcs, m.gcPause

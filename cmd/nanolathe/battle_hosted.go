@@ -64,6 +64,7 @@ func (b *battleSession) startHostedMultiplayer(o Options, identity netproto.Iden
 	// This seat records the relay stream it plays (replay_record.go).
 	client := b.recordHostedReplay(o, identity, connection)
 	stats := newOnlineNetStats(client, b.sess.LocalOwner, 2)
+	stats.watchPhases(b.sess)
 	driver, err := lockstep.NewPacedDriver(b.sess, stats)
 	if err != nil {
 		_ = client.Close()

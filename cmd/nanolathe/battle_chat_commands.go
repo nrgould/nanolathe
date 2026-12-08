@@ -174,7 +174,7 @@ func (b *battleSession) dispatchLocalCommand(text string) (cheat bool) {
 		// +command before developer dispatch and exact-unit spawn fallbacks.
 		// The line is still sent as chat (commitLocalChat).
 		switch strings.ToLower(words[0]) {
-		case "bigbrother", "noshake", "logo", "switchalt", "fps", "net":
+		case "bigbrother", "noshake", "logo", "switchalt", "fps", "net", "room":
 			// Local displays and interface gestures only.
 		case "sharemetal", "shareenergy", "sharemapping", "shareradar", "shareall", "setsharemetal", "setshareenergy", "give":
 			// Seat commands acting for this seat (battle_share_commands.go).
@@ -265,6 +265,12 @@ func (b *battleSession) dispatchLocalCommand(text string) (cheat bool) {
 		b.netVisible = !visible
 		if b.shell != nil {
 			b.shell.netVisible = b.netVisible
+		}
+	case "room":
+		// The online room's code again, which the entry notice shows only
+		// once; host display only.
+		if m := b.multiplayer; m != nil && m.room != "" {
+			b.onlineNotice("Online game " + m.room)
 		}
 	case "clock":
 		value := !b.clockShown()
