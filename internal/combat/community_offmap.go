@@ -119,7 +119,54 @@ func (s *Service) communityOnMapOffMapVictim(p *Projectile, weapon *content.Weap
 	if margin <= 0 {
 		return 0
 	}
-	_, victim := s.communityScanOffMapAircraft(p, w, terrain, margin)
+	return s.communityScanOffMapVictim(p, w, terrain, margin)
+}
+
+// communityScanOffMapVictim returns exactly the victim communityScanOffMapAircraft
+// returns, for the over-the-map second chance, which never reads the scan's
+// "any reachable aircraft" answer [CP-ENV-1]. Without that answer the visit
+// is a conjunction of side-effect-free reads, so the tests may run in any
+// order: the first record passing all of them within the same walk limit is
+// the same record. The footprint test runs first because it rejects nearly
+// every record and reads only the unit's leading fields, so the walk no longer
+// touches the movement block for the records it rejects. A footprint that
+// contains the projectile's cell is at least one cell on each axis, which is
+// what the margin test's own non-empty footprint check requires.
+func (s *Service) communityScanOffMapVictim(p *Projectile, w *units.World, terrain *world.Terrain, margin int32) (victim pool.Handle) {
+	if s == nil || p == nil || w == nil || terrain == nil || s.VisitOffMapFiledHook() == nil {
+		return 0
+	}
+	if margin <= 0 {
+		return 0
+	}
+	projectileX, projectileZ := world.WorldToCell(p.Pos.X), world.WorldToCell(p.Pos.Z)
+	projectileY := int32(p.Pos.Y.Raw())
+	scanned := 0
+	s.VisitOffMapFiledHook()(func(h pool.Handle, _ uint64) bool {
+		if scanned >= communityOffMapWalkLimit {
+			return false
+		}
+		scanned++
+		u := w.Unit(h)
+		if u == nil {
+			return true
+		}
+		x0, z0 := int32(u.CachedOccupancyX), int32(u.CachedOccupancyZ)
+		if projectileX < x0 || projectileX >= x0+int32(u.FootprintSizeX) || projectileZ < z0 || projectileZ >= z0+int32(u.FootprintSizeZ) {
+			return true
+		}
+		if u.Def == nil || !u.Alive || u.Dying || u.Move.ModeMirror != 2 || u.Owner == p.ShooterSide || !communityUnitWithinMargin(u, terrain, margin) {
+			return true
+		}
+		boundsMin, boundsMax := u.Def.BoundingExtents()
+		lo := int32(u.Y.Raw()) + boundsMin[1]
+		hi := int32(u.Y.Raw()) + boundsMax[1]
+		if projectileY < lo || projectileY > hi {
+			return true
+		}
+		victim = h
+		return false
+	})
 	return victim
 }
 
