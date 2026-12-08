@@ -66,14 +66,14 @@ func TestPlayerLOSPublicationPrecedesSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	publishVisibilityForAll(s)
-	old := s.visStamps[int(h)]
+	old := s.visStamps.stamp(h)
 	u := s.Units.Unit(h)
 	u.X = numeric.FixedFromInt(400)
 	observed := false
 	s.Econ.SetEndCondition(func(player int, tick uint32) {
 		if player == 1 {
 			observed = true
-			if s.visStamps[int(h)] == old {
+			if s.visStamps.stamp(h) == old {
 				t.Fatal("settlement reached before the current LOS stamp")
 			}
 		}

@@ -400,9 +400,9 @@ type Session struct {
 	noShake bool
 
 	// Visibility stamp dirty-check keys per unit handle [R-CORE-01 §4.4.1]
-	// DET-06: last-published stamp cell and sight range. Keyed access only,
-	// never ranged (I1).
-	visStamps map[int]visStamp
+	// DET-06: last-published stamp cell and sight range. Walked only in
+	// ascending handle order (I1).
+	visStamps visStampTable
 
 	// Phase trace for DET-02 verification [01 §4.4].
 	phaseTrace        []string

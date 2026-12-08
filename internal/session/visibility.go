@@ -24,11 +24,78 @@ import (
 // visStamp records the cell and sight range last handed to the visibility
 // service for one unit. It is diagnostic and save-restore state, NOT a
 // throttle: the throttle compares against the last actual publication and owns
-// inputs this key does not carry [03 R-VIS-01 §2]. Accessed only by handle key
-// — never ranged (I1).
+// inputs this key does not carry [03 R-VIS-01 §2].
 type visStamp struct {
 	cx, cz int32
 	radius int32
+}
+
+// visStampTable holds one visStamp per unit handle. The phase-5 sweep writes a
+// stamp for every live unit on every tick, so it is a row per pool slot rather
+// than a hash map. Presence is explicit, as a map key's was; the only walk is
+// ascending handle order (I1), the order the checkpoint writes.
+type visStampTable struct {
+	rows []visStampRow
+	n    int
+}
+
+type visStampRow struct {
+	stamp visStamp
+	ok    bool
+}
+
+// get returns the stamp and whether one is stored.
+func (t *visStampTable) get(h pool.Handle) (visStamp, bool) {
+	if int(h) < len(t.rows) {
+		r := &t.rows[h]
+		return r.stamp, r.ok
+	}
+	return visStamp{}, false
+}
+
+// stamp is get without the presence answer: the zero stamp when absent.
+func (t *visStampTable) stamp(h pool.Handle) visStamp {
+	v, _ := t.get(h)
+	return v
+}
+
+// set stores v for h, inserting h when absent. Rows past len are always zero:
+// they come only from make, and del and reset zero what they drop.
+func (t *visStampTable) set(h pool.Handle, v visStamp) {
+	if int(h) >= len(t.rows) {
+		n := int(h) + 1
+		if n <= cap(t.rows) {
+			t.rows = t.rows[:n]
+		} else {
+			rows := make([]visStampRow, n, max(n, 2*cap(t.rows), 64))
+			copy(rows, t.rows)
+			t.rows = rows
+		}
+	}
+	r := &t.rows[h]
+	if !r.ok {
+		r.ok = true
+		t.n++
+	}
+	r.stamp = v
+}
+
+// del removes h; removing an absent handle does nothing.
+func (t *visStampTable) del(h pool.Handle) {
+	if int(h) < len(t.rows) && t.rows[h].ok {
+		t.rows[h] = visStampRow{}
+		t.n--
+	}
+}
+
+// len is the number of stored stamps.
+func (t *visStampTable) len() int { return t.n }
+
+// reset removes every stamp.
+func (t *visStampTable) reset() {
+	clear(t.rows)
+	t.rows = t.rows[:0]
+	t.n = 0
 }
 
 // raisedHeightWord is the observer record's Y [03 R-VIS-01 §2] "The observer
@@ -175,10 +242,7 @@ func publishOne(s *Session, u *units.Unit) {
 		Owner: visibility.PlayerID(u.Owner), CX: cx, CZ: cz,
 		HeightByte: hb, Radius: r,
 	})
-	if s.visStamps == nil {
-		s.visStamps = make(map[int]visStamp)
-	}
-	s.visStamps[int(u.Handle)] = visStamp{cx: cx, cz: cz, radius: r}
+	s.visStamps.set(u.Handle, visStamp{cx: cx, cz: cz, radius: r})
 }
 
 // unpublishOne retires the stored footprint. Reconstructing from the unit's
@@ -188,9 +252,7 @@ func unpublishOne(s *Session, u *units.Unit) {
 		return
 	}
 	s.Vis.RetireObserver(visibility.ObserverID(u.Handle))
-	if s.visStamps != nil {
-		delete(s.visStamps, int(u.Handle))
-	}
+	s.visStamps.del(u.Handle)
 }
 
 // publishVisibilityForAll is the battle-entry bulk wipe-and-rebuild
@@ -240,7 +302,7 @@ func rebuildVisibilityForEntry(s *Session) {
 		}
 	}
 	var observers []visibility.ModeRefreshObserver
-	stamps := make(map[int]visStamp)
+	s.visStamps.reset()
 	if s.Units != nil {
 		// IterSliced is the established player-ascending, slot-ascending record
 		// order step 3 walks [01 §6.2].
@@ -258,11 +320,10 @@ func rebuildVisibilityForEntry(s *Session) {
 					HeightByte: hb, Radius: r,
 				},
 			})
-			stamps[int(u.Handle)] = visStamp{cx: cx, cz: cz, radius: r}
+			s.visStamps.set(u.Handle, visStamp{cx: cx, cz: cz, radius: r})
 		}
 	}
 	s.Vis.RebuildEntry(eligible, observers)
-	s.visStamps = stamps
 }
 
 // stampPlayerSlice is the phase-5 per-player stamp sweep [R-CORE-01 §4.4.1]:

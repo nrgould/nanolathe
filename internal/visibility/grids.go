@@ -74,7 +74,7 @@ type Service struct {
 
 	// footprints holds each observer's last published raster so the refresh
 	// throttle can compare against it [03 §3.2] C6.
-	footprints map[ObserverID]footprint
+	footprints footprintTable
 	// removalRecords holds each observer's last Refresh publication as the
 	// cells it visited, so its removal can replay them (removalRecord).
 	// Derived storage only: never checkpointed, saved or read by anything but
@@ -665,7 +665,7 @@ func (s *Service) RebuildAll(observers []Observer) {
 	s.rebuildFills()
 	// A rebuild replaces the stores, so no old record may throttle a
 	// republication or later retirement.
-	s.footprints = make(map[ObserverID]footprint, len(observers))
+	s.footprints.reset()
 	s.rebuildingPresentation = true
 	for _, ob := range observers {
 		s.Publish(ob.Owner, ob.CX, ob.CZ, ob.HeightByte, ob.Radius)

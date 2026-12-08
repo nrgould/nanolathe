@@ -41,12 +41,12 @@ func (s *Service) RebuildEntry(eligible [10]bool, observers []ModeRefreshObserve
 	s.dropRemovalRecords()
 	if s.mode.CurrentEnabled() {
 		previous := s.footprints
-		s.footprints = make(map[ObserverID]footprint, len(observers))
+		s.footprints = footprintTable{}
 		// Keep the existing omitted-record discard, but retain supplied units'
 		// saved pairs for the ray helper's cleared-byte comparison.
 		for _, stamped := range observers {
-			if old, ok := previous[stamped.ID]; ok {
-				s.footprints[stamped.ID] = old
+			if old, ok := previous.get(stamped.ID); ok {
+				s.footprints.set(stamped.ID, old)
 			}
 		}
 		s.rebuildingPresentation = true
@@ -89,9 +89,6 @@ func (s *Service) RefreshMode(m Mode, resetHistory bool, eligible [10]bool, obse
 	// current coverage is disabled. In particular, it does not retire or
 	// replace a circular or ray observer record in this state.
 	if s.mode.CurrentEnabled() {
-		if s.footprints == nil {
-			s.footprints = make(map[ObserverID]footprint)
-		}
 		if s.mode.TerrainRay() {
 			for _, stamped := range observers {
 				s.refreshModeRay(stamped.ID, stamped.Observer)
@@ -168,7 +165,7 @@ func (s *Service) refreshModeSprite(id ObserverID, ob Observer) {
 	// Circular publication clips the mask itself, including off-map centers
 	// [03 R-VIS-01 §2]. Retirement must visit that same clipped footprint.
 	next.live = true
-	s.footprints[id] = next
+	s.footprints.set(id, next)
 	s.Publish(ob.Owner, ob.CX, ob.CZ, ob.HeightByte, ob.Radius)
 }
 
@@ -182,10 +179,10 @@ func (s *Service) refreshModeRay(id ObserverID, ob Observer) {
 	if !validPlayer(ob.Owner) {
 		return
 	}
-	old := s.footprints[id]
+	old, _ := s.footprints.get(id)
 	old.storedByte = 0
 	old.live = false // byte grids were cleared; retained raw fields stay valid
-	s.footprints[id] = old
+	s.footprints.set(id, old)
 
 	if old.storedCX == ob.CX && old.storedCZ == ob.CZ && ob.HeightByte <= 5 {
 		return
@@ -196,10 +193,10 @@ func (s *Service) refreshModeRay(id ObserverID, ob Observer) {
 		storedCX:  ob.CX, storedCZ: ob.CZ, storedByte: ob.HeightByte,
 	}
 	if uint32(ob.CX) >= uint32(s.W) || uint32(ob.CZ) >= uint32(s.H) {
-		s.footprints[id] = next
+		s.footprints.set(id, next)
 		return
 	}
 	next.live = true
-	s.footprints[id] = next
+	s.footprints.set(id, next)
 	s.Publish(ob.Owner, ob.CX, ob.CZ, ob.HeightByte, ob.Radius)
 }

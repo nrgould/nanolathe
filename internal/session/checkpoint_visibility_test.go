@@ -3,9 +3,13 @@ package session
 import (
 	"bytes"
 	"io"
+	"maps"
+	"math/rand/v2"
 	"reflect"
+	"slices"
 	"testing"
 
+	"github.com/nanolathe-gg/nanolathe/internal/pool"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/checkpoint"
 )
 
@@ -24,7 +28,7 @@ func visibilityTailCheckpointFixture() *Session {
 			{cx: -1, cz: 2, emitter: 0x83, expiry: 0x12345678, heightByte: 0x84, owner: 9, published: true, sightDistance: -3, x: -0x100000001, y: 4, z: -5},
 			{cx: 6, cz: -7, emitter: 8, expiry: 9, heightByte: 10, owner: 1, sightDistance: 0x1234, x: 11, y: -12, z: 13},
 		}}},
-		visStamps: map[int]visStamp{10: {cx: -14, cz: 15, radius: -16}, 2: {cx: 17, cz: -18, radius: 19}},
+		visStamps: stampsOf(map[pool.Handle]visStamp{10: {cx: -14, cz: 15, radius: -16}, 2: {cx: 17, cz: -18, radius: 19}}),
 	}
 }
 
@@ -43,12 +47,12 @@ func TestCheckpointVisibilityTailVector(t *testing.T) {
 	if !reflect.DeepEqual(s, before) {
 		t.Fatal("tail capture mutated state")
 	}
-	// A different map insertion order produces the same numeric-key stream.
-	s.visStamps = map[int]visStamp{}
-	s.visStamps[2] = before.visStamps[2]
-	s.visStamps[10] = before.visStamps[10]
+	// A different insertion order produces the same numeric-key stream.
+	s.visStamps = visStampTable{}
+	s.visStamps.set(10, before.visStamps.stamp(10))
+	s.visStamps.set(2, before.visStamps.stamp(2))
 	if !bytes.Equal(visibilityTailCheckpointBytes(t, s), want) {
-		t.Fatal("stamp order depends on map insertion")
+		t.Fatal("stamp order depends on insertion")
 	}
 	s.postLoop.eyeballs.records[0], s.postLoop.eyeballs.records[1] = s.postLoop.eyeballs.records[1], s.postLoop.eyeballs.records[0]
 	if bytes.Equal(visibilityTailCheckpointBytes(t, s), want) {
@@ -62,9 +66,9 @@ func TestCheckpointVisibilityTailPresenceAndResiduals(t *testing.T) {
 	if !bytes.Equal(visibilityTailCheckpointBytes(t, s), absent) || s.postLoop != nil {
 		t.Fatal("absent tail capture allocated or changed framing")
 	}
-	s.visStamps = map[int]visStamp{}
+	s.visStamps = visStampTable{rows: make([]visStampRow, 3)}
 	if !bytes.Equal(visibilityTailCheckpointBytes(t, s), absent) {
-		t.Fatal("nil and empty stamp maps differ")
+		t.Fatal("empty stamp tables differ")
 	}
 	s.postLoop = &postLoopState{}
 	if got := visibilityTailCheckpointBytes(t, s); !bytes.Equal(got, runtimeCheckpointHex(t, "01 00000000 00000000")) {
@@ -107,16 +111,10 @@ func TestCheckpointVisibilityTailPresenceAndResiduals(t *testing.T) {
 }
 
 func TestCheckpointVisibilityTailRefusals(t *testing.T) {
-	for _, h := range []int{-1, 1 << 32} {
-		s := &Session{visStamps: map[int]visStamp{h: {}}}
-		e := checkpoint.NewEncoder(io.Discard)
-		if err := s.writeCheckpointVisibilityTail(e); err == nil || e.Err() == nil {
-			t.Fatalf("out-of-range stamp key %d accepted", h)
-		}
-	}
-	s := &Session{visStamps: map[int]visStamp{int(^uint32(0)): {}}}
+	// Stamp keys are pool handles, so every key is a representable u32.
+	s := &Session{visStamps: stampsOf(map[pool.Handle]visStamp{^pool.Handle(0): {}})}
 	if err := s.writeCheckpointVisibilityTail(checkpoint.NewEncoder(io.Discard)); err != nil {
-		t.Fatalf("u32 edge rejected: %v", err)
+		t.Fatalf("largest handle rejected: %v", err)
 	}
 	if err := s.writeCheckpointVisibilityTail(nil); err == nil {
 		t.Fatal("nil encoder accepted")
@@ -155,7 +153,7 @@ func TestCheckpointVisibilityTailSummaryVectorAndPurity(t *testing.T) {
 	r.heightByte++
 	r.emitter++
 	r.sightDistance++
-	s.visStamps[-1] = visStamp{radius: 99} // Even full-capture-only validation is absent.
+	s.visStamps.set(^pool.Handle(0), visStamp{radius: 99}) // The summary never reads the stamps.
 	var blind checkpoint.Summary
 	blind.Word(17)
 	if err := s.appendCheckpointVisibilityTailSummary(&blind); err != nil || blind != got {
@@ -175,5 +173,84 @@ func TestCheckpointVisibilityTailSummaryVectorAndPurity(t *testing.T) {
 	}
 	if n, v := sum.Result(); n != 2 || v != 17 || empty.postLoop != nil {
 		t.Fatal("absent tail did not append exactly zero count")
+	}
+}
+
+// stampsOf builds a stamp table holding m's entries.
+func stampsOf(m map[pool.Handle]visStamp) visStampTable {
+	var t visStampTable
+	for _, h := range slices.Sorted(maps.Keys(m)) {
+		t.set(h, m[h])
+	}
+	return t
+}
+
+// The stamp table replaced a map[int]visStamp keyed by handle. A random
+// operation stream is applied to both; after every step each lookup, the count
+// and the checkpoint tail bytes must match what the map produced, the bytes
+// being encoded here from the map's sorted keys as the old writer did.
+func TestVisStampTableMatchesMap(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 5))
+	draw := func() pool.Handle {
+		if r.IntN(6) == 0 {
+			return ^pool.Handle(0) - pool.Handle(r.IntN(3))
+		}
+		return pool.Handle(r.IntN(200))
+	}
+	mapBytes := func(ref map[int]visStamp) []byte {
+		var out bytes.Buffer
+		e := checkpoint.NewEncoder(&out)
+		e.Field("visibility.tail")
+		e.Field("visibility.postLoop")
+		e.Bool(false)
+		e.Field("visibility.visStamps")
+		keys := slices.Sorted(maps.Keys(ref))
+		e.Count(len(keys))
+		for _, h := range keys {
+			e.U32(uint32(h))
+			e.I32(ref[h].cx)
+			e.I32(ref[h].cz)
+			e.I32(ref[h].radius)
+		}
+		if e.Err() != nil {
+			t.Fatal(e.Err())
+		}
+		return out.Bytes()
+	}
+	s := &Session{}
+	ref := map[int]visStamp{}
+	for step := 0; step < 20000; step++ {
+		h := draw()
+		switch op := r.IntN(20); {
+		case op == 0:
+			s.visStamps.reset()
+			clear(ref)
+		case op < 7:
+			s.visStamps.del(h)
+			delete(ref, int(h))
+		default:
+			v := visStamp{cx: r.Int32N(300) - 20, cz: r.Int32N(300) - 20, radius: r.Int32N(2000) - 100}
+			if r.IntN(10) == 0 {
+				v = visStamp{} // A stored zero stamp is still present.
+			}
+			s.visStamps.set(h, v)
+			ref[int(h)] = v
+		}
+		if s.visStamps.len() != len(ref) {
+			t.Fatalf("step %d: len %d, map %d", step, s.visStamps.len(), len(ref))
+		}
+		for k := 0; k < 8; k++ {
+			p := draw()
+			got, ok := s.visStamps.get(p)
+			want, wantOK := ref[int(p)]
+			if ok != wantOK || got != want {
+				t.Fatalf("step %d: get(%d) = %+v,%v; map %+v,%v", step, p, got, ok, want, wantOK)
+			}
+		}
+		if step%97 == 0 {
+			if got, want := visibilityTailCheckpointBytes(t, s), mapBytes(ref); !bytes.Equal(got, want) {
+				t.Fatalf("step %d: tail %x; map %x", step, got, want)
+			}
+		}
 	}
 }

@@ -2,7 +2,6 @@ package visibility
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/checkpoint"
@@ -75,12 +74,13 @@ func (s *Service) WriteCheckpoint(e *checkpoint.Encoder, c *CheckpointContext) e
 		e.Bytes(grid)
 	}
 	e.Field("visibility.Service.footprints")
-	e.Count(len(s.footprints))
+	e.Count(s.footprints.len())
 	for _, id := range s.checkpointObserverIDs() {
 		path := fmt.Sprintf("visibility.Service.footprints[%d]", id)
 		e.Field(path)
 		e.U32(uint32(id))
-		writeCheckpointFootprint(e, s.footprints[id], path)
+		f, _ := s.footprints.get(id)
+		writeCheckpointFootprint(e, f, path)
 	}
 	e.Field("visibility.Service.local")
 	e.U8(uint8(s.local))
@@ -147,13 +147,8 @@ func writeCheckpointFootprint(e *checkpoint.Encoder, f footprint, path string) {
 }
 
 func (s *Service) checkpointObserverIDs() []ObserverID {
-	ids := make([]ObserverID, 0, len(s.footprints))
-	for id := range s.footprints {
-		ids = append(ids, id)
-	}
-	// The map is read only in ascending numeric key order [I1].
-	slices.Sort(ids)
-	return ids
+	// The table walks in ascending numeric id order [I1].
+	return s.footprints.appendIDs(make([]ObserverID, 0, s.footprints.len()))
 }
 
 func (s *Service) checkpointBindings(c *CheckpointContext) (rayTables, shapes checkpoint.Definition, err error) {

@@ -81,7 +81,7 @@ func TestRefreshModeRayRetainsTilePairForLowEmitterThrottle(t *testing.T) {
 	if got := s.byteGrids[0][idx]; got != 0 {
 		t.Fatalf("ordinary refresh bypassed retained low-emitter throttle: %d", got)
 	}
-	stored := s.footprints[7]
+	stored, _ := s.footprints.get(7)
 	if stored.storedCX != 11 || stored.storedCZ != 12 || stored.storedByte != 0 {
 		t.Fatalf("saved ray state = %+v, want retained pair with cleared byte", stored)
 	}
@@ -93,7 +93,7 @@ func TestRefreshModeRayRetainsTilePairForLowEmitterThrottle(t *testing.T) {
 func TestRefreshModeCurrentDisabledKeepsObserverFieldsAndFillsEligibleOnly(t *testing.T) {
 	s := newTestService(&world.Terrain{CellW: 128, CellH: 128}, ModeHistoryEnabled|ModeCurrentEnabled)
 	s.Refresh(3, Observer{Owner: 0, CX: 20, CZ: 21, HeightByte: 9, Radius: 200})
-	before := s.footprints[3]
+	before, _ := s.footprints.get(3)
 	s.byteGrids[1][0] = 7 // inactive player: retail does not refill this grid
 	var eligible [10]bool
 	eligible[0] = true
@@ -101,7 +101,7 @@ func TestRefreshModeCurrentDisabledKeepsObserverFieldsAndFillsEligibleOnly(t *te
 	s.RefreshMode(ModeHistoryEnabled|ModeTerrainRay, false, eligible, []ModeRefreshObserver{{
 		ID: 3, Observer: Observer{Owner: 0, CX: 40, CZ: 41, HeightByte: 30, Radius: 300},
 	}})
-	after := s.footprints[3]
+	after, _ := s.footprints.get(3)
 	if after != before {
 		t.Fatalf("current-disabled refresh changed stored observer: got %+v want %+v", after, before)
 	}
@@ -130,7 +130,7 @@ func TestRefreshModeSpriteDirectlyReplacesRayRecord(t *testing.T) {
 	s.RefreshMode(ModeHistoryEnabled|ModeCurrentEnabled, false, eligible, []ModeRefreshObserver{{
 		ID: 4, Observer: Observer{Owner: 0, CX: 30, CZ: 31, HeightByte: 3, Radius: 200},
 	}})
-	stored := s.footprints[4]
+	stored, _ := s.footprints.get(4)
 	if !stored.live || stored.cx != 30 || stored.cz != 31 || stored.storedCX != 24 || stored.storedCZ != 25 {
 		t.Fatalf("circular direct refresh stored wrong coordinate forms: %+v", stored)
 	}

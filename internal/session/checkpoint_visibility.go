@@ -2,7 +2,6 @@ package session
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/nanolathe-gg/nanolathe/internal/sim/checkpoint"
 )
@@ -43,24 +42,19 @@ func (s *Session) writeCheckpointVisibilityTail(e *checkpoint.Encoder) error {
 			e.I64(int64(r.z))
 		}
 	}
-	// Gather keys only; values are read in the canonical numeric order [I1].
-	handles := make([]int, 0, len(s.visStamps))
-	for h := range s.visStamps {
-		handles = append(handles, h)
-	}
-	slices.Sort(handles)
+	// The table walks in the canonical ascending handle order [I1]. A pool
+	// handle is sixteen bits, so every key is a representable u32.
 	e.Field("visibility.visStamps")
-	e.Count(len(handles))
-	for _, h := range handles {
-		if h < 0 || uint64(h) > uint64(^uint32(0)) {
-			e.Fail(visibilityTailCheckpointError("visibility.visStamps.handle", "a raw handle representable by u32"))
-			return e.Err()
+	e.Count(s.visStamps.len())
+	for h := range s.visStamps.rows {
+		row := &s.visStamps.rows[h]
+		if !row.ok {
+			continue
 		}
-		r := s.visStamps[h]
 		e.U32(uint32(h))
-		e.I32(r.cx)
-		e.I32(r.cz)
-		e.I32(r.radius)
+		e.I32(row.stamp.cx)
+		e.I32(row.stamp.cz)
+		e.I32(row.stamp.radius)
 	}
 	return e.Err()
 }
