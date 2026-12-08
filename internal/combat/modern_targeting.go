@@ -30,6 +30,12 @@ type TargetQuery struct {
 	FromSecondary bool
 	// Attempt-local physical ranking scratch; no script query or live shot.
 	obstruction ShotQuery
+	// airNear holds, in primary-list order, the entries the attempt's own
+	// candidate pass found outside the filter radius that airNearPrefilter
+	// keeps; airNearFiled reports that the pass filed it for this shooter.
+	// Without it airThreatReach walks the whole primary list.
+	airNear      []pool.Handle
+	airNearFiled bool
 }
 
 // All tuning in this file is Nanolathe Modern policy, documented in

@@ -301,6 +301,10 @@ func TestCheckpointCombatExclusionsAndPurity(t *testing.T) {
 	s.communityAreaSaturations = 99
 	s.communityAreaUnits = []*units.Unit{u}
 	s.candidateScratch = []Candidate{{}}
+	s.unitBoxCentres = []unitBoxCentre{{}, {set: true}}
+	s.airNearScratch = []pool.Handle{3}
+	s.scanSnap.built[0] = true
+	s.scanSnap.entries[0] = []scanSnapshotEntry{{handle: 3, self: 3}}
 	s.targets.walkScratch = []*units.Unit{u}
 	s.targetQuery = TargetQuery{Shooter: u}
 	s.shotQuery = ShotQuery{Shooter: u}

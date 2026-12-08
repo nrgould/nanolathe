@@ -914,7 +914,7 @@ func (s *Service) acquireTargetForSlotRange(u *units.Unit, slot *units.Slot, idx
 	acq := slotAcquisition(s, u, slot, idx, w, vis, terrain, simRNG, catalog, seaLevel, rangeLimit)
 	// The filter radius is the caller's, the gate's range clause is the slot
 	// weapon's [06 §3.2][06 R-WPN-05 §1] clause 5.
-	candidates := s.primaryCandidates(u, w, seaLevel, vis, econ, catalog, acq.FilterRange)
+	candidates, airNear := s.primaryCandidates(u, w, seaLevel, vis, econ, catalog, acq.FilterRange)
 	// The registry's secondary-list gate and its secondary list [06 §3.1].
 	// Both belong to the SCANNING PLAYER — the registry is per side and is the
 	// same for every slot of every unit that player owns — so they are read
@@ -971,7 +971,8 @@ func (s *Service) acquireTargetForSlotRange(u *units.Unit, slot *units.Slot, idx
 		candidates = s.secondaryCandidates(u, w, seaLevel, vis, econ, catalog, acq.FilterRange)
 		fromSecondary = true
 	}
-	s.targetQuery = TargetQuery{Candidates: candidates, Acquisition: acq, Shooter: u, Slot: slot, Index: idx, World: w, Terrain: terrain, Visibility: vis, Economy: econ, Catalog: catalog, FromSecondary: fromSecondary}
+	s.targetQuery = TargetQuery{Candidates: candidates, Acquisition: acq, Shooter: u, Slot: slot, Index: idx, World: w, Terrain: terrain, Visibility: vis, Economy: econ, Catalog: catalog, FromSecondary: fromSecondary,
+		airNear: s.airNearScratch, airNearFiled: airNear}
 	return s.rules().SelectTarget(s, &s.targetQuery)
 }
 
@@ -980,11 +981,25 @@ func (s *Service) acquireTargetForSlotRange(u *units.Unit, slot *units.Slot, idx
 // query before allocating its local candidate snapshot; physical admission and
 // the second, ordered range gate still run per sampled pick. Hostility and
 // visibility remain those of the last rebuild [06 §3.1].
-func (s *Service) primaryCandidates(u *units.Unit, w *units.World, seaLevel numeric.Fixed, vis *visibility.Service, econ *economy.Service, catalog *content.Catalog, rangeLimit int32) []Candidate {
+//
+// For a flying shooter the same pass also files, in s.airNearScratch, the
+// entries Modern's airThreatReach can accept (see airNearPrefilter); the
+// second result reports that it did.
+func (s *Service) primaryCandidates(u *units.Unit, w *units.World, seaLevel numeric.Fixed, vis *visibility.Service, econ *economy.Service, catalog *content.Catalog, rangeLimit int32) ([]Candidate, bool) {
 	if s == nil || u == nil || w == nil {
-		return nil
+		return nil, false
 	}
-	return s.materializeCandidatesInRange(u, w, s.targets.primaryList(u.Owner), seaLevel, vis, econ, catalog, rangeLimit)
+	if s.scanSnap.active && int(u.Owner) < combatPlayerSlots {
+		// Inside the autonomous scan the list's liveness and positions are
+		// filed once per call; see scanSnapshot for why that is exact.
+		return s.materializeSnapshotInRange(u, w, s.targets.primaryList(u.Owner), seaLevel, vis, catalog, rangeLimit), false
+	}
+	var airNear *[]pool.Handle
+	if u.Def != nil && u.Def.CanFly {
+		s.airNearScratch = s.airNearScratch[:0]
+		airNear = &s.airNearScratch
+	}
+	return s.materializeCandidatesInRange(u, w, s.targets.primaryList(u.Owner), seaLevel, vis, econ, catalog, rangeLimit, airNear), airNear != nil
 }
 
 // secondaryCandidates materializes the scanning player's secondary list into
@@ -1000,27 +1015,34 @@ func (s *Service) secondaryCandidates(u *units.Unit, w *units.World, seaLevel nu
 	if s == nil || u == nil || w == nil {
 		return nil
 	}
-	return s.materializeCandidatesInRange(u, w, s.targets.secondaryList(u.Owner), seaLevel, vis, econ, catalog, rangeLimit)
+	return s.materializeCandidatesInRange(u, w, s.targets.secondaryList(u.Owner), seaLevel, vis, econ, catalog, rangeLimit, nil)
 }
 
 // materializeCandidatesInRange forms one attempt-local snapshot from a registry
 // list. The sampler consumes this local buffer directly, avoiding a second
 // filtered copy. One allocation remains for a nonempty selected population,
 // proportional to the registry list; there is no new unit cap [06 §3.1][06 §3.2].
-func (s *Service) materializeCandidatesInRange(u *units.Unit, w *units.World, list []pool.Handle, seaLevel numeric.Fixed, vis *visibility.Service, econ *economy.Service, catalog *content.Catalog, rangeLimit int32) []Candidate {
+//
+// A non-nil airNear receives, in list order, every entry the range test
+// rejects that airNearPrefilter keeps, so Modern's airThreatReach can re-test
+// those few instead of loading every listed record a second time.
+func (s *Service) materializeCandidatesInRange(u *units.Unit, w *units.World, list []pool.Handle, seaLevel numeric.Fixed, vis *visibility.Service, econ *economy.Service, catalog *content.Catalog, rangeLimit int32, airNear *[]pool.Handle) []Candidate {
 	if len(list) == 0 {
 		return nil
 	}
 	out := s.candidateScratch[:0]
 	for _, h := range list {
 		cand := w.Unit(h)
-		if cand == nil || cand.Handle == u.Handle {
-			continue
-		}
-		if !cand.Alive || cand.Dying {
+		if cand == nil || !cand.Alive || cand.Dying {
 			continue // alive bit set, death latch clear [06 §3.1]
 		}
 		if !WithinRange(u.X, u.Z, cand.X, cand.Z, rangeLimit) {
+			if airNear != nil && airNearPrefilter(u, cand) {
+				*airNear = append(*airNear, h)
+			}
+			continue
+		}
+		if cand.Handle == u.Handle {
 			continue
 		}
 		out = append(out, acquisitionCandidate(u, cand, seaLevel, perspectiveStatus(vis, u.Owner, cand), catalog))

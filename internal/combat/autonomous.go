@@ -56,6 +56,8 @@ func (s *Service) StepAutonomousForPlayer(player uint8, w *units.World, vis *vis
 	}
 	limit := end - start + 1
 	lockRelease := s.rules().TargetLockRelease(s)
+	s.scanSnap.begin()
+	defer s.scanSnap.end()
 	for visit := 0; visit < autonomousScanBudget(w.UnitLimit()); visit++ {
 		record := s.scanCursor.nextRecord(player, limit)
 		u := w.Unit(pool.Handle(start + record))
