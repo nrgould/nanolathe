@@ -285,10 +285,11 @@ func (s *Session) publishFrame(tick uint32, paused bool) {
 	published.Debris = s.publishDebris(published.Debris[:0])
 	s.filterOnlineVisuals(published)
 	published.Fragments = s.publishFragments(published.Fragments[:0])
-	// The strip channel planned above: the calling goroutine builds the
-	// chunks no worker has claimed. This is the one writer of the committed
-	// strip channel, and it runs once per tick inside the publication
-	// boundary [I6].
+	// The strip channel planned above is installed here. With a unit channel
+	// pending, the calling goroutine builds the chunks no worker has claimed
+	// at that channel's join below; without one it builds them here. This is
+	// the one writer of the committed strip channel, and it runs once per
+	// tick inside the publication boundary [I6].
 	s.finishStripChannel(published)
 	// Visibility masks are copied for the viewing player; their
 	// mode-dependent/raw representation remains owned by visibility [03 §3.1–§3.2].
