@@ -5355,9 +5355,17 @@ near goal both ways; `builder_work` 9 of 9 in 540 ± 104 ticks, though its
 final hash moves). In the 6kw battle scene the tick time, against the change
 before it in alternating runs at GOMAXPROCS 16, is a mean of 12.81 and
 13.71 ms against 13.49 and 13.49 ms. The share of ground movers stood 150
-ticks or more with a goal over ticks 600–1800 rose from 8.75% to 9.53%; the
-census counts a builder at work that still holds its approach goal, and
-whether that explains the rise is not settled.
+ticks or more with a goal over ticks 600–1800 rose from 8.75% to 9.53%.
+Builders at work are not the cause: leaving out those whose build, assist,
+repair or reclaim order is past its approach, the share rose from 8.71% to
+9.50%.
+
+`lifecycle/assist_site` sends 8 or 12 construction kbots from the west to
+assist one vehicle plant frame while the commander builds it. The frame is
+finished at about tick 640, before every kbot reaches it, in both builds.
+With 12 kbots, 6 were building by then before this change and 7 after it,
+the last starting at tick 630 and 580. With 8, 5 were building in both, the
+last at 630 and 580.
 
 **Boundaries.** Only finished grounded builders in the approach phase of
 those two orders. A place is free under the plain-move rules and is also
