@@ -56,7 +56,7 @@ func writeMovementSteerState(e *checkpoint.Encoder, c *CheckpointContext, s *Sys
 	m.i32("Z", v.Z)
 }
 
-// CollisionState fields: Blocked, BlockerID, Building, CachedAnchor, CachedMode, Dirty, Filing, FootPrintX, FootPrintZ, HasStamp, Heading, ID, LastProposalTick, LastStampTick, LeanX, LeanY, LeanZ, MaxVelocity, Mode, OldAnchor, SavedStateByte, Speed, StampedAnchor, StampedPlane, TurnResidual, VX, VY, VZ, X, Y, Yard, YardOpen, Z, airOffMap, airSector, halfBiasSet, halfBiasX, halfBiasZ.
+// CollisionState fields: Blocked, BlockerID, Building, CachedAnchor, CachedMode, Dirty, Filing, FootPrintX, FootPrintZ, HasStamp, Heading, ID, LastProposalTick, LastStampTick, LeanX, LeanY, LeanZ, MaxVelocity, Mode, OldAnchor, SavedStateByte, Speed, StampedAnchor, StampedPlane, TurnResidual, VX, VY, VZ, X, Y, Yard, YardOpen, Z, airOffMap, airSector, halfBiasSet, halfBiasX, halfBiasZ, standoff.
 // DESIGN_MULTIPLAYER §16.3.5–§16.3.6; all values are read directly.
 func writeMovementCollisionState(e *checkpoint.Encoder, c *CheckpointContext, s *System, v *CollisionState, p string) {
 	m := movementCheckpointRecord{e, c, s, p}
@@ -101,6 +101,19 @@ func writeMovementCollisionState(e *checkpoint.Encoder, c *CheckpointContext, s 
 	m.boolean("halfBiasSet", v.halfBiasSet)
 	m.i32("halfBiasX", v.halfBiasX)
 	m.i32("halfBiasZ", v.halfBiasZ)
+	writeMovementStandoff(e, c, s, &v.standoff, p+".standoff")
+}
+
+// standoffState fields: by, seen, side, since, until, with.
+// DESIGN_MULTIPLAYER §16.3.5–§16.3.6; all values are read directly.
+func writeMovementStandoff(e *checkpoint.Encoder, c *CheckpointContext, s *System, v *standoffState, p string) {
+	m := movementCheckpointRecord{e, c, s, p}
+	m.u16("by", uint16(v.by))
+	m.u32("seen", v.seen)
+	m.i8("side", v.side)
+	m.u32("since", v.since)
+	m.u32("until", v.until)
+	m.u16("with", uint16(v.with))
 }
 
 // SectorFiling fields: Filed, OffMap, SX, SZ, Seq.
