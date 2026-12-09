@@ -21,6 +21,7 @@ func (c *cannedSearch) Popped() int          { return 7 }
 func (c *cannedSearch) Start() Cell          { return Cell{} }
 func (c *cannedSearch) Config() SearchConfig { return SearchConfig{} }
 func (c *cannedSearch) Release()             {}
+func (c *cannedSearch) SetupPending() bool   { return false }
 
 // routeCells builds route points for a 1x1 footprint from anchor cells.
 func routeCells(cells ...Cell) []Point {

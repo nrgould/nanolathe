@@ -160,11 +160,18 @@ type Session struct {
 	// Rules is the bound gameplay rule set, one implementation per seam.
 	// Gameplay stays the persisted vocabulary; this is what the phases
 	// actually ask (docs/DESIGN_GAMEPLAY_RULES.md, INVARIANTS I11).
-	Rules                    RuleSet
-	bigBrother               bigBrotherState
-	communitySchema          communitySchemaState
-	publicationObserver      func(*frame.Frame)
-	developerDiagnostics     bool
+	Rules                RuleSet
+	bigBrother           bigBrotherState
+	communitySchema      communitySchemaState
+	publicationObserver  func(*frame.Frame)
+	developerDiagnostics bool
+	// pathRoundBesidePublication is set while ExecuteStep runs a sub-tick
+	// whose held path round it will run beside publication; every other
+	// caller of stepOneSubTick finishes the round itself (step.go).
+	pathRoundBesidePublication bool
+	// inSubTick is set while stepOneSubTick runs the phases, which then
+	// leave the held path round to it.
+	inSubTick                bool
 	fragmentMaterialResolver func(uint16, int, int, uint8) effects.FrozenFragmentMaterial
 
 	State         State

@@ -28,7 +28,9 @@ type StraightenKernel struct{}
 
 // NewSession opens a retail search for cfg behind the straightening pass.
 func (StraightenKernel) NewSession(cfg SearchConfig) Search {
-	return &straightenSearch{Search: NewSession(cfg), cfg: cfg}
+	inner := NewSession(cfg)
+	cfg.DeferSetup = false // the wrapped session owns the deferral
+	return &straightenSearch{Search: inner, cfg: cfg}
 }
 
 type straightenSearch struct {

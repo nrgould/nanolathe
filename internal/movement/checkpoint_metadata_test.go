@@ -94,6 +94,7 @@ func (*checkpointHoldingSearch) Popped() int                                  { 
 func (s *checkpointHoldingSearch) Start() path.Cell                           { return s.cfg.Start }
 func (s *checkpointHoldingSearch) Config() path.SearchConfig                  { return s.cfg }
 func (*checkpointHoldingSearch) Release()                                     {}
+func (*checkpointHoldingSearch) SetupPending() bool                           { return false }
 
 type checkpointOperandRules struct {
 	StrictRules

@@ -35,7 +35,9 @@ const (
 
 // NewSession opens a straightening search for cfg behind the smoothing pass.
 func (SmoothKernel) NewSession(cfg SearchConfig) Search {
-	return &smoothSearch{Search: StraightenKernel{}.NewSession(cfg), cfg: cfg}
+	inner := StraightenKernel{}.NewSession(cfg)
+	cfg.DeferSetup = false // the wrapped session owns the deferral
+	return &smoothSearch{Search: inner, cfg: cfg}
 }
 
 type smoothSearch struct {

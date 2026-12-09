@@ -38,9 +38,13 @@ scheduling:
   after every worker has joined. The output is byte-identical to the serial
   build in every mode.
 - *Modern route searches.* Under the Modern rule set the path phase admits a
-  batch of requests in a deterministic order, runs their searches concurrently
-  against inputs nothing writes until the batch joins, and charges and
-  publishes the results in admission order (DESIGN_MOVEMENT_PATH "Modern
+  batch of requests in a deterministic order and expands none of them. Their
+  searches run concurrently after the tick's last writer, beside the frame's
+  publication, against inputs nothing writes until the batch joins: the
+  simulation goroutine only publishes meanwhile, and publication writes
+  nothing a search reads. The batch joins, and its results are charged and
+  published in admission order, before the step returns, so no search runs
+  at a checkpoint, a checksum or a save (DESIGN_MOVEMENT_PATH "Modern
   parallel path batches"). Strict 3.1 and Community 3.9 keep the retail
   single-request scheduler.
 

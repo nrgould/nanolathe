@@ -2877,7 +2877,9 @@ I1 "Parallel simulation exception"). The path scheduler latches up to sixteen
 admitted route searches at once and expands them on worker goroutines, in at
 most two rounds a scheduler call, each search at most 4,096 pops in one call;
 the simulation goroutine then charges every search's work and publishes the
-finished ones in admission order. It is a frame-time policy: a search's own
+finished ones in admission order. In a battle the rounds run after the
+tick's last writer, the first of them beside the frame's publication
+([rounds beside publication](#modern-rounds-beside-publication)). It is a frame-time policy: a search's own
 inputs, arithmetic and route are those of the bound kernel, and what changes
 is when a request is admitted relative to the searches before it and how a
 long search's work is spread over ticks.
@@ -2922,9 +2924,15 @@ replenish are unchanged. A call runs at most two rounds, each in these steps:
    steps per admission, positive credit to admit, idle-run batching and the
    futile-sweep stop. Each admitted request is opened on the simulation
    goroutine, in admission order: the class-layer revision pass, the
-   passability view, the pilots and the setup ray all run there, before any
-   round expands it. A request that finishes during setup publishes at once,
-   as a retail admission does. A request admitted for a unit whose earlier
+   passability view and the pilots run there — everything in the opening
+   that writes state another search or the simulation reads. The setup ray,
+   which only reads, is deferred to the round
+   (`path.SearchConfig.DeferSetup`), so admission charges the poll and the
+   100 and the setup steps are charged at the round's settlement. A request
+   that finishes while opening — a missing goal, a start the goal already
+   satisfies, a start out of bounds — publishes at once, as a retail
+   admission does; one that finishes during its setup ray publishes at the
+   round's settlement. A request admitted for a unit whose earlier
    request is still latched replaces it, and a budget the earlier one was
    handed returns to the round. When the futile-sweep stop ends a player's
    polling, the rest of its balance leaves the total as before but is parked
@@ -2934,14 +2942,22 @@ replenish are unchanged. A call runs at most two rounds, each in these steps:
 3. *Budgets of the admitted.* Each search admitted now, and any latched one
    left without a budget in step 1, is handed its budget the same way, in
    admission order, from what is left.
-4. *The round.* Every search with a budget is opened (or found) on the
+4. *The round.* Every search with a budget, and every search whose setup
+   ray is still deferred whatever its budget, is opened (or found) on the
    simulation goroutine in admission order; one whose storage was dropped
-   while it was latched is set up again and charged its setup, and one that
-   finishes there publishes at once. A member whose request a publication
-   cancelled meanwhile is left out. The rest resume concurrently, each on
-   its own storage, and the simulation goroutine waits for all of them.
-5. *Settlement.* On the simulation goroutine, in admission order, each
-   search's work is counted (lab statistics and the
+   while it was latched is opened again with its setup ray deferred, and one
+   that finishes while opening publishes at once. A member whose request a
+   publication cancelled meanwhile is left out. The rest resume
+   concurrently, each on its own storage — a deferred setup ray first, then
+   the expansion — and the simulation goroutine waits for all of them. No
+   call ends with a setup ray deferred. In a battle the call stops before
+   this step and the session runs the round, and the rest of the call,
+   after the tick's last writer
+   ([rounds beside publication](#modern-rounds-beside-publication)).
+5. *Settlement.* On the simulation goroutine, in admission order, a setup
+   ray the round walked reports its setup notification to the goal's order
+   (as opening reports it under Strict), each search's work and setup steps
+   are counted (lab statistics and the
    [busy weight](#modern-search-weight)'s tick work), a finished search's
    storage is dropped, a search under
    [routes through friends](#modern-routes-through-friends) that found
@@ -2985,14 +3001,17 @@ on simulation state alone:
   accumulators, latched list and per-call counts, of the provider's constant
   answer and of the scheduler's constant two-round bound — never of the
   processor count, the host, wall time or which search finished first.
-* While a round runs nothing else in the simulation does. Each search writes
+* While a round runs nothing else in the simulation does, except the frame's
+  publication beside a held first round, which writes nothing a search reads
+  ([rounds beside publication](#modern-rounds-beside-publication)). Each search writes
   only its own storage: its session, node store and open set, the per-cell
   table the scheduler lent it (a spare table per latched search) and its
   kernel's finishing copies. Everything else it reads is written only on the
   simulation goroutine outside rounds: class-layer values (the revision pass
   runs at opening and the re-wall at publication, both serially; feature and
   occupancy restamps run in other phases), the visibility mapping words
-  behind the mapping gate (the phase-5 stamp sweep runs after the scheduler),
+  behind the mapping gate (the phase-5 stamp sweeps, which a held round
+  follows and an unheld one precedes),
   the [learned-terrain](#modern-learned-terrain) grid (rejected commits),
   the occupancy grid and unit records the readings through friends consult
   (movement commits), the [route claims](#modern-route-claims) counts (the
@@ -3187,6 +3206,107 @@ packages, and
 helpers' file with this argument. The Strict, Community and Modern `headless`
 fingerprint locks and the online Modern AI lock run on arm64, amd64 and
 js/wasm (one processor) and must agree.
+
+#### Modern rounds beside publication
+
+**Nanolathe Modern policy** (user-authorized 2026-12-08). A part of
+[Modern parallel path batches](#modern-parallel-path-batches): in a battle the
+path phase admits and budgets its round but expands nothing, and the round
+runs after the tick's last writer, its first round beside the frame's
+publication.
+
+**Strict 3.1 behavior.** Unchanged. `PathBatch` answers `(0, 0)` under Strict
+and Community, `Tick` runs the retail loop, and a hold asked of it plans no
+round, so nothing is held, started or finished; the hold allocates nothing
+and draws no random number.
+
+**Why.** On the 5,000-unit benchmark scene the path phase was the largest
+serial cost after unit movement, and publication left the helpers idle while
+the simulation goroutine built the frame. Running the round beside
+publication puts the two on different cores.
+
+**Modern behavior.** Every sub-tick asks the scheduler to hold its round
+(`path.Scheduler.HoldRound`) before phase 1, so every caller computes the
+same battle: `Session.ExecuteStep` runs the held round beside publication as
+below, and a caller that steps sub-ticks or phases alone (tests, the path
+benchmark) finishes it at the same point of the tick, before it returns. Phase 5's call then
+plans the round — budgets of the latched searches, admission, budgets of the
+admitted — and returns. After `stepOneSubTick` the session opens the round's
+members on the simulation goroutine in admission order and hands the round to
+the idle helpers (`StartRound`), publishes the frame, then joins the round,
+expands what no helper took and settles it in admission order
+(`FinishRound`): the setup charges and notifications, the work charges, the
+route publications with their cannot-get-there notification and release
+re-wall. The call's second round, planned from what the first left, runs and
+settles there too, on the helpers but not beside anything. The replay
+recorder's tick count and checksum follow settlement. A session without a
+frame buffer, or with the developer overlay on (it reads the scheduler's own
+workspace), finishes the round before publishing. A caller that runs phase 5
+without a hold — battle entry, a retail restore, tests that step phases
+directly — gets the round run inside the call, as before.
+
+*What runs beside the round.* Publication writes the frame buffer, the
+wreck record it prunes and the features' publication revision, the unit
+identities, the staged-event reset and the fog rebuild's mode bit. A search
+reads the class layer, its own-footprint view over the occupancy grid and
+mover records, the learned-terrain grid, the visibility mapping words, the
+route-claim grids and the readings through friends. None of the first list
+is in the second; the mapping words are read as the raw word slice, not
+through the mode bit.
+
+**Cost to the player.** A route found this tick reaches its unit after the
+tick's phases 6–12 and the sharing, result and extension tail instead of in
+phase 5, which every unit already consumes at the next tick's movement; the
+published frame shows the unit's state before the round settles, so a new
+route appears one frame later. Admission and budgets are those of phase 5;
+the searches read the world as the tick left it. On the path benchmark's
+crowded cases (Modern, one repeat, `GOMAXPROCS=2`, against the build before
+the setup ray moved into the round) arrivals moved both ways as dense crowds
+do: the 1,500-unit waves 393 → 413 and the 256-unit waves 372 → 392,
+`avoid/open_big_a` 64 → 54, 94 → 83 and 89 → 95 at 128, 192 and 256,
+`traffic/dense` at 64 54 → 49; the 1,500-unit waves' mean pending age rose
+from 41 to 48 ticks. One round a call measured worse — the 1,500-unit waves'
+mean pending age 79 ticks and their searches halved — so the call keeps its
+second round, run synchronously at settlement.
+
+**Boundaries.** No search runs when `ExecuteStep` returns: a checkpoint, a
+checksum and a save see the round settled. The checkpoint writer, reference
+collector and summary refuse a scheduler whose round is still held, and a
+call that finds a round held and never finished finishes it before it
+decides anything. The path benchmark holds and finishes the round around the
+phases it times, as a pump does.
+
+**Determinism and fingerprints.** The round's members, order and budgets are
+fixed in phase 5 from simulation state alone; between phase 5 and its start
+only the simulation goroutine runs, and beside it only publication, which
+writes nothing a search reads. The benchmark scenes reach the same final
+fingerprint with `GOMAXPROCS` 1, 2 and 16, on a repeat and on darwin/amd64:
+`partial-v1:d476c194ce2ac6c0` (5,000 units) and
+`partial-v1:c8ff64a813d60357` (the wide 6,000-unit scene). Every Strict 3.1
+and Community 3.9 lock holds. Modern's ashap 54000-tick lock moves to
+`partial-v1:c2e27ba463218147` (the battle now runs to its bound), the
+benchmark warm and final locks to `partial-v1:a83fc84aff98acee` and
+`partial-v1:c43c054830cb5cfa`, and the three-survivor online rehearsal
+digest to `e18531bf…9e0b`; the ashap 6000-tick lock holds.
+
+*Measured.* Three alternating pairs on the shared twelve-core darwin/arm64
+host, `GOMAXPROCS=16`, against the build before the setup ray moved into the
+round: the wide scene's mean tick 16.2 → 13.4 ms and its path phase 2.7 →
+1.3 ms; the 5,000-unit scene's path phase 2.1 → 1.2 ms, its mean tick
+11.9 → 13.3 ms with one noisy run (9.7–11.1 ms medians on the other two
+against 10.9–11.7). The phase-5 entry now holds admission alone; the round's
+time is in the tail beside publication. Each pair's battles differ, so the
+comparison rests on the means.
+
+**Verification.** `path.TestPathBatchHeldRoundMatchesUnheld` (a held round,
+started and finished, publishes and charges exactly what the unheld call
+does, with `GOMAXPROCS` 1, 2 and many; a checkpoint summary refuses a held
+round; the next call finishes a forgotten one),
+`path.TestDeferredSetupMatchesSetupAtOpening`,
+`TestPathBatchDeferredSetupRunsInTheRound`, the race detector on the
+`path`, `movement` and `session` packages and on a 300-unit-a-side Modern
+battle stepped through `ExecuteStep` with `GOMAXPROCS=8`, and the fingerprint
+runs above.
 
 ### Modern bucket open list
 

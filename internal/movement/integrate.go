@@ -277,6 +277,11 @@ type System struct {
 	// which reads only its own footprint as open (own_footprint.go). Scratch,
 	// set only around those calls.
 	batchOpening bool
+	// deferSetup marks a search the Modern batch scheduler opens at its
+	// admission, or sets up again after its storage was dropped, whose setup
+	// ray runs in the batch round rather than at opening
+	// (path.SearchConfig.DeferSetup). Scratch, set only around OpenBatch.
+	deferSetup bool
 	// workTick is the route search work charged so far this tick and
 	// workSmooth its average over the last eight ticks (Traffic.BusyScale).
 	// Neither is saved.
@@ -3386,21 +3391,23 @@ func (s *System) searchUnder(r path.Request, scale int32, budget int, through ui
 		// it, so a goal or activation change does not leave it lent.
 		s.dropPathSession(idx)
 		cfg.Workspace = s.Scheduler.Workspace()
+		cfg.DeferSetup = s.deferSetup
 		// The bound kernel opens the search. This is the one place a request
 		// chooses a search implementation, and it is reached once per
 		// request — the resumption below and every node it expands stay
 		// inside the opened search.
 		sess = s.pathKernel().NewSession(cfg)
 		setHandleRow(&s.sessions, idx, &pathWorkingSet{session: sess, goal: r.Goal, activation: r.Activation, through: through, checkpoint: roots})
-		// Request setup reports its established 0x100/0x200 notification to
-		// the goal object's owning order even when search work continues. These
-		// bits are distinct from the final route diagnostic [04 R-PATH-01
-		// §4][04 R-PATH-01 §9].
-		if notified := sess.Notified(); notified != 0 {
-			if _, order, live := s.livePathOrder(r); live {
-				order.Satisfied |= uint32(notified)
-			}
+		// A deferred setup notifies when the batch settles the round that
+		// ran it (SettleBatch).
+		if !sess.SetupPending() {
+			s.notifySetup(r, sess.Notified())
 		}
+	}
+	if budget <= 0 && sess.SetupPending() {
+		// Nanolathe Modern parallel path batches: opening stops before the
+		// setup ray, which the batch round walks.
+		return path.WorkResult{}
 	}
 	before := sess.Popped()
 	points, status, done := sess.Resume(budget) // [04 §7.3] C11 budget, C12 full-or-empty
@@ -3410,6 +3417,19 @@ func (s *System) searchUnder(r path.Request, scale int32, budget int, through ui
 	}
 	pops := sess.Popped() - before
 	return s.settleSearch(r, scale, idx, through, setup, pops, points, status, done, budget-pops)
+}
+
+// notifySetup reports request setup's established 0x100/0x200 notification
+// to the goal object's owning order, even when search work continues. These
+// bits are distinct from the final route diagnostic [04 R-PATH-01 §4][04
+// R-PATH-01 §9].
+func (s *System) notifySetup(r path.Request, notified path.Status) {
+	if notified == 0 {
+		return
+	}
+	if _, order, live := s.livePathOrder(r); live {
+		order.Satisfied |= uint32(notified)
+	}
 }
 
 // settleSearch is what follows one resume of the search at idx, under reading
@@ -3448,19 +3468,20 @@ func (p *pathProvider) PathBatch() (int, int32) {
 }
 
 // OpenBatch readies a latched request's search for a Modern batch round, on
-// the simulation goroutine. A request without an open search is set up
-// exactly as searchFunc's admission slice sets it up — the revision pass, the
-// passability view, the pilots and the setup ray — and resumes nothing; one
-// whose search is open is left as it is. Everything a search reads while a
-// round expands it is therefore fixed before the round starts.
+// the simulation goroutine. A request without an open search is opened as
+// searchFunc's admission slice opens it — the revision pass, the passability
+// view and the pilots, everything that writes state another search or the
+// simulation reads — and stops before the setup ray, which only reads and
+// which the round walks with the expansion (path.SearchConfig.DeferSetup);
+// one whose search is open is left as it is.
 func (p *pathProvider) OpenBatch(r path.Request, scale int32, slot int) (path.Search, path.WorkResult) {
 	s := p.system
 	if s == nil {
 		return nil, path.WorkResult{Status: path.StatusRejected, Done: true}
 	}
-	s.searchSlot, s.batchOpening = slot, true
+	s.searchSlot, s.batchOpening, s.deferSetup = slot, true, true
 	work := s.searchUnder(r, scale, 0, 0)
-	s.searchSlot, s.batchOpening = 0, false
+	s.searchSlot, s.batchOpening, s.deferSetup = 0, false, false
 	if work.Done {
 		return nil, work
 	}
@@ -3476,20 +3497,24 @@ func (p *pathProvider) OpenBatch(r path.Request, scale int32, slot int) (path.Se
 
 // SettleBatch takes one round's resume of a latched request's search, on the
 // simulation goroutine in admission order, and settles it as searchFunc
-// settles a slice. A Modern route through friends opened here only sets up:
-// it resumes in the next round.
+// settles a slice: a setup the round ran notifies and is charged here. A
+// Modern route through friends opened here sets up at once, on the
+// simulation goroutine, and resumes in a later round.
 func (p *pathProvider) SettleBatch(r path.Request, scale int32, slot int, slice path.BatchSlice) path.WorkResult {
 	s := p.system
 	if s == nil {
-		return path.WorkResult{Points: slice.Points, Status: slice.Status, Done: slice.Done, Pops: slice.Pops}
+		return path.WorkResult{Points: slice.Points, Status: slice.Status, Done: slice.Done, SetupSteps: slice.SetupSteps, Pops: slice.Pops}
 	}
 	idx := int(r.Unit)
 	through := uint8(0)
 	if ws := handleRow(s.sessions, idx); ws != nil {
 		through = ws.through
 	}
+	if slice.SetUp {
+		s.notifySetup(r, slice.Notified)
+	}
 	s.searchSlot, s.batchOpening = slot, true
-	work := s.settleSearch(r, scale, idx, through, 0, slice.Pops, slice.Points, slice.Status, slice.Done, 0)
+	work := s.settleSearch(r, scale, idx, through, slice.SetupSteps, slice.Pops, slice.Points, slice.Status, slice.Done, 0)
 	s.searchSlot, s.batchOpening = 0, false
 	return work
 }
