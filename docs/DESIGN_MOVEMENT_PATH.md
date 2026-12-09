@@ -4993,15 +4993,13 @@ throughout; the due test does not allocate; switches in both directions),
 
 **Nanolathe Modern policy (user-authorized 2026-12-08).** A ground unit that
 another unit keeps refusing stops repeating what changes nothing while it
-stands: its route searches back off, its order's unchanged goal is not
-handed to it again, and a step let through for one visit does not restart its
-walk scripts.
+stands: its route searches back off, and its order's unchanged goal is not
+handed to it again.
 
 **Strict 3.1 behavior.** Strict 3.1 and Community 3.9 answer a zero
 `Traffic`, so `Traffic.Quiet` is zero: the follower's throttle is retail's
 sixty `[04 R-MOV-01 §7]`, every goal installer replaces the bound goal and
-its route `[04 R-ORD-01 §1][04 R-PATH-01 §8]`, and the move-rate classifier
-emits on every change of category `[04 §5.2]`. An unbound `System` answers
+its route `[04 R-ORD-01 §1][04 R-PATH-01 §8]`. An unbound `System` answers
 the same.
 
 **Why.** In a recorded three-player match about 23% of live ground movers
@@ -5010,13 +5008,13 @@ their route admissions came eight to fifteen ticks apart. A guard's or a
 repairer's goal was installed again every thirty to fifty-nine ticks
 (`[04 R-ORD-01 §8]` point 4 and the work rows' re-arm), each time laying a
 straight line from the unit to its goal through the unit in its way, which
-turns it toward its ward: a visible twitch. And StartMoving and StopMoving
-alternated while the unit stood.
+turns it toward its ward: a visible twitch. StartMoving and StopMoving also
+alternated while the unit stood; that is left as it is (see Boundaries).
 
 **Modern behavior.** `ModernRules.Traffic` answers `Quiet` sixty
 (`modernQuietCap`, retail's own throttle period). A unit *refuses* a mover
 when the mover's blocked bit is set and the refusing occupant is a unit that
-is not a building `[04 R-COLL-01 §1]`. Three rules follow (`repath_held.go`).
+is not a building `[04 R-COLL-01 §1]`. Two rules follow (`repath_held.go`).
 
 1. *Searches back off.* At each admission the poll counts a run: the run
    grows when the same unit refuses the follower from the same cell (its
@@ -5035,26 +5033,14 @@ is not a building `[04 R-COLL-01 §1]`. Three rules follow (`repath_held.go`).
    `0x20`–`0x200` are cleared as the reinstall would have cleared them. A
    goal whose cell changes, a unit nobody refuses and a building in the way
    install as before.
-3. *The walk is held for one visit.* A ground unit whose last visit was
-   refused at move-rate category zero keeps category zero on its first
-   visit with a moving verdict, and takes the verdict on its next visit if
-   it still moves. So a unit let through for exactly one visit starts no
-   script, and one that moves on gets StartMoving and its MoveRateN one
-   visit late. A unit that stops gets StopMoving at once; a unit that
-   stopped without being refused starts at once; an aircraft is never held.
-   The held visit also caches category zero in the unit record, which the
-   weapon drift gate reads `[06 R-WPN-03 §2]`, so a save taken on that visit
-   restores a stopped unit whose scripts were told it stopped.
-
-The run (`quietBlocker`, `quietStamp`, `quietAt`, `quietLevel`) and the walk
-hold (`walkHold`) live on the unit's traffic row and are written to the
-movement checkpoint (DESIGN_MULTIPLAYER §16.3.5).
+The run (`quietBlocker`, `quietStamp`, `quietAt`, `quietLevel`) lives on the
+unit's traffic row and is written to the movement checkpoint (DESIGN_MULTIPLAYER §16.3.5).
 
 **Cost to the player.** A unit whose way clears reacts up to sixty ticks (two
 seconds) later than before if it needed a new route to go on; one whose
 route is still good walks on at once. A guard or repairer whose ward moves
 within its goal cell keeps its old line until the unit in its way lets it
-go. A released unit's walk animation starts one tick later.
+go.
 
 Measured on f005c7c9 against this change. The path benchmark's crowded
 cases (`traffic/*`, `avoid/*`, Modern set, one run each): arrivals 557 and
@@ -5067,18 +5053,21 @@ more ticks holding a goal, ticks 600–1,800, seeds 7, 11 and 23) was 3.13%,
 noise. On seed 7, 376 of 21,516 admissions fell in a run, 26 goals were
 kept, and the walk was held on 46,212 visits, of which 45,471 moved on the
 next visit (a start one tick late) and 700 stopped (a start and stop
-saved).
+saved). Those figures include a third rule, since removed, that held a
+refused unit's walk scripts for one visit.
 
 **Boundaries.** Only refusals by units count; ground, features and buildings
 keep the held wait and every reinstall. No unit is asked to move, so unlike
 the stand-aside left out of [routes through friends](#modern-routes-through-friends)
 nothing here changes where any unit goes or which cells it holds: it changes
-when the refused unit asks again and what its scripts are told. The
+when the refused unit asks again. A third rule, holding the walk scripts of a
+unit let through for one visit, was measured and dropped: on seed 7 it
+delayed 45,471 walk starts by a tick to save 700 start-and-stop pairs, and
+the policy keeps no change that makes a trip slower. The
 pathfinding laboratory's sets answer `Quiet` zero.
 
 **Determinism and fingerprints.** Integer tick arithmetic on committed
-movement state, written at the admission, the goal install and the
-classifier; no map is iterated and neither random stream is drawn. Strict 3.1 and Community 3.9 fingerprints do not move. The Modern
+movement state, written at the admission and the goal install; no map is iterated and neither random stream is drawn. Strict 3.1 and Community 3.9 fingerprints do not move. The Modern
 fingerprints of the ashap plateau match and the benchmark scene move, and
 the ashap match now ends at tick 47,880 instead of running to 54,000. The
 fingerprint is the same at GOMAXPROCS 1, 2 and 16, repeated, and on amd64.
@@ -5089,9 +5078,7 @@ admission stamp each give the held wait; Strict, Community and an unbound
 System keep sixty and write nothing; the due test does not allocate),
 `TestModernQuietKeepsARefusedUnitsGoal` (kept with its route and stamp, the
 pending clear applied; another cell, no refusal, a building and Strict and
-Community reinstall), `TestModernQuietWalkHold` (the tier and script starts
-of a refused, released, refused, released, stopped, moving sequence under
-Modern, Strict and Community), `TestModernTrafficAnswer`,
+Community reinstall), `TestModernTrafficAnswer`,
 `TestMovementCheckpointTrafficStateVector` and
 `TestMovementCheckpointRetainedResiduals`.
 

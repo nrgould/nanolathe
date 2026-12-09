@@ -4,7 +4,6 @@ import (
 	"github.com/nanolathe-gg/nanolathe/internal/orders"
 	"github.com/nanolathe-gg/nanolathe/internal/path"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
-	"github.com/nanolathe-gg/nanolathe/internal/units"
 )
 
 // Nanolathe Modern policy: a held follower waits for its way to change
@@ -98,11 +97,10 @@ func (s *System) standsAtRouteStart(h pool.Handle, coll *CollisionState) bool {
 // Nanolathe Modern policy: quiet refusal (docs/DESIGN_MOVEMENT_PATH.md
 // "Modern quiet refusal"). A ground mover a unit keeps refusing repeats three
 // things that change nothing while it stands: a route search every fifteen
-// ticks, the reinstall of its order's unchanged goal (a guard's or a
+// ticks, and the reinstall of its order's unchanged goal (a guard's or a
 // repairer's every thirty to fifty-nine ticks, each one a straight line that
-// turns it toward its goal), and a walk-script restart whenever one step is
-// let through. While Traffic.Quiet is positive the searches back off, the
-// reinstall is skipped and the one-visit restart is held. Strict 3.1 and
+// turns it toward its goal). While Traffic.Quiet is positive the searches
+// back off and the reinstall is skipped. Strict 3.1 and
 // Community 3.9 answer a zero Traffic, so none of this is reached there.
 
 // refusingUnit is the unit whose cell refused coll's last cross-cell step, or
@@ -203,40 +201,4 @@ func (s *System) quietKeepsGoal(owner pool.Handle, n *orders.Node, goal path.Goa
 	was, now := path.DescribeGoal(g.goal), path.DescribeGoal(goal)
 	return !was.Unknown && !now.Unknown && was.Kind == now.Kind && was.Center == now.Center &&
 		was.A == now.A && was.B == now.B && was.Rect == now.Rect
-}
-
-// quietWalkVisits is how many visits in a row a ground mover refused at
-// tier zero must classify as moving before its scripts are told it moves
-// ("Modern quiet refusal"). Two: the first moving visit is held.
-const quietWalkVisits = 2
-
-// quietWalkTier is the walk-script hold: the move-rate category cat that u
-// is given this visit. A ground mover whose last visit was refused at tier
-// zero — its blocked bit set — keeps tier zero on its first visit with a
-// moving verdict, and takes the verdict on the next if it still moves. A unit
-// that stops is classified as always, so StopMoving is never held, and one
-// whose scripts were told it moves is never held.
-func (s *System) quietWalkTier(u *units.Unit, cat int, blocked bool) int {
-	if s.trafficNow.Quiet == 0 || u.Def == nil || u.Def.CanFly {
-		return cat
-	}
-	st := handleRow(s.traffic, u.Handle)
-	hold := st.walkHold
-	switch {
-	case cat == 0:
-		hold = 0
-		if blocked {
-			hold = 1
-		}
-	case hold >= 1 && hold < quietWalkVisits:
-		hold++
-		cat = 0
-	default:
-		hold = 0
-	}
-	if hold != st.walkHold {
-		st.walkHold = hold
-		setHandleRow(&s.traffic, u.Handle, st)
-	}
-	return cat
 }

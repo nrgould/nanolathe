@@ -3779,10 +3779,6 @@ func (s *System) emitMovementCallbacks(u *units.Unit, speed int32) {
 		rate2 = u.Def.MoveRate2
 	}
 	cat := cob.MoveRateCategory(blocked, attached, magA, magZ, rate1, rate2) // [04 §5.2][04 R-MOV-01 §6] C18
-	// Modern holds a refused unit's first moving verdict at tier zero, so a
-	// step let through for one visit restarts no walk script
-	// (docs/DESIGN_MOVEMENT_PATH.md "Modern quiet refusal").
-	cat = s.quietWalkTier(u, cat, blocked)
 	// The cache update is the classifier's final write [04 §5.2], and it is
 	// engine state rather than a script start: it happens whether or not this
 	// unit carries a script, and it is what the weapon drift gate reads

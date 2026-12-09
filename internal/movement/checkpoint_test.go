@@ -127,7 +127,6 @@ func TestMovementCheckpointRetainedResiduals(t *testing.T) {
 		{"quiet stamp", func(s *System) { s.traffic[0].quietStamp = 4 }},
 		{"quiet admission", func(s *System) { s.traffic[0].quietAt = 5 }},
 		{"quiet level", func(s *System) { s.traffic[0].quietLevel = 1 }},
-		{"walk hold", func(s *System) { s.traffic[0].walkHold = 1 }},
 		{"jam residual", func(s *System) { s.jamReleases[0].run++ }},
 		{"work", func(s *System) { s.workSmooth++ }},
 		{"learned", func(s *System) { s.learned.words[0]++ }},

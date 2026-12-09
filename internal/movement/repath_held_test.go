@@ -3,7 +3,6 @@ package movement
 import (
 	"testing"
 
-	"github.com/nanolathe-gg/nanolathe/internal/content"
 	"github.com/nanolathe-gg/nanolathe/internal/orders"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
 	"github.com/nanolathe-gg/nanolathe/internal/world"
@@ -277,75 +276,4 @@ func TestModernQuietKeepsARefusedUnitsGoal(t *testing.T) {
 			t.Fatalf("%T kept a refused unit's unchanged goal", rules)
 		}
 	}
-}
-
-// The walk hold, both ways. A ground unit refused at tier zero keeps tier
-// zero, and starts no script, on its first moving visit; on the second it
-// moves and its scripts get StartMoving. A unit that stops gets StopMoving at
-// once, and one that stopped without being refused starts at once. Strict
-// 3.1 starts the refused unit at once and keeps no state.
-func TestModernQuietWalkHold(t *testing.T) {
-	cell := int32(worldUnitsPerCell)
-	run := func(rules Rules) (tiers []uint8, threads []int, s *System) {
-		s = NewSystem(syntheticTerrainForIntegrate(), Profile{FootPrintX: 1, FootPrintZ: 1, MinWaterDepth: -10000, MaxSlope: 255}, NewOccupancyGrid())
-		w := newMovementFixtureWorld(4)
-		def := &content.UnitDef{UnitName: "walk-hold", FootprintX: 1, FootprintZ: 1, BMCode: 1,
-			MaxVelocity: cell / 4, MoveRate1: cell, MoveRate2: 2 * cell, Script: moveRateProbeProgram()}
-		x, z := world.CellToWorld(5), world.CellToWorld(5)
-		h, err := w.Create(def, 0, x, s.Terrain.HeightAt(x, z), z)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.BindWorld(w)
-		s.EnsureUnit(w.Unit(h))
-		s.Rules = rules
-		s.trafficNow = s.rules().Traffic(s)
-		u := w.Unit(h)
-		coll := handleRow(s.Collisions, h)
-		// refused, released one visit, refused, released two visits, stopped
-		// unrefused, moving.
-		for _, v := range []struct {
-			blocked bool
-			speed   int32
-		}{{true, 0}, {false, cell / 16}, {true, 0}, {false, cell / 16}, {false, cell / 16}, {false, 0}, {false, cell / 16}} {
-			coll.Blocked = v.blocked
-			s.emitMovementCallbacks(u, v.speed)
-			tiers = append(tiers, u.MoveTier)
-			threads = append(threads, int(u.GetScript().ActiveThreadCount()))
-		}
-		return tiers, threads, s
-	}
-	tiers, threads, _ := run(&ModernRules{})
-	if want := []uint8{0, 0, 0, 0, 1, 0, 1}; string(tiers) != string(want) {
-		t.Fatalf("Modern tiers %v, want %v", tiers, want)
-	}
-	// StartMoving and MoveRate1 at the fifth visit, StopMoving at the sixth,
-	// StartMoving and MoveRate1 at the seventh.
-	if want := []int{0, 0, 0, 0, 2, 3, 5}; !equalInts(threads, want) {
-		t.Fatalf("Modern script starts %v, want %v", threads, want)
-	}
-	for _, rules := range []Rules{StrictRules{}, CommunityRules{}} {
-		tiers, threads, s := run(rules)
-		if want := []uint8{0, 1, 0, 1, 1, 0, 1}; string(tiers) != string(want) {
-			t.Fatalf("%T tiers %v, want %v", rules, tiers, want)
-		}
-		if want := []int{0, 2, 3, 5, 5, 6, 8}; !equalInts(threads, want) {
-			t.Fatalf("%T script starts %v, want %v", rules, threads, want)
-		}
-		if !trafficStateless(s) {
-			t.Fatalf("%T kept walk state", rules)
-		}
-	}
-}
-
-func equalInts(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }

@@ -172,10 +172,10 @@ func TestMovementCheckpointTrafficStateVector(t *testing.T) {
 	c := movementCheckpointContext()
 	s := &System{}
 	v := trafficState{ahead: 1, goalX: -2, goalZ: 3, hasGoal: true, quietAt: 4, quietBlocker: -5, quietLevel: 6, quietStamp: 7,
-		round: 8, routeless: true, routelessFrom: 9, side: -1, sideUntil: 10, steering: true, through: 11, walkHold: 12}
+		round: 8, routeless: true, routelessFrom: 9, side: -1, sideUntil: 10, steering: true, through: 11}
 	got := movementCheckpointWrite(t, func(e *checkpoint.Encoder) { writeMovementTrafficState(e, c, s, &v, "traffic") })
 	want := movementCheckpointVector(t, uint8(1), int64(-2), int64(3), uint8(1), uint32(4), int32(-5), uint8(6), uint32(7),
-		uint16(8), uint8(1), uint32(9), int8(-1), uint32(10), uint8(1), uint8(11), uint8(12))
+		uint16(8), uint8(1), uint32(9), int8(-1), uint32(10), uint8(1), uint8(11))
 	if !bytes.Equal(got, want) {
 		t.Fatalf("traffic state\ngot  %x\nwant %x", got, want)
 	}
