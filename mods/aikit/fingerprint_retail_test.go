@@ -56,6 +56,13 @@ import (
 // the run digest. The updated value agrees on native arm64, amd64 under
 // Rosetta and js/wasm with one runtime worker; rehearsal is unchanged.
 //
+// The 2026-12-08 Modern movement policies (DESIGN_MOVEMENT_PATH "Modern
+// rounds beside publication", "Modern standoffs", "Modern quiet refusal" and
+// the arrival places' sealed-question back-off and builders at a site) move
+// both the rehearsal and the run digest: the battle's units move differently.
+// The updated values agree on native arm64 at GOMAXPROCS 1 and 12, amd64
+// under Rosetta and js/wasm with one runtime worker.
+//
 // HOW TO UPDATE. A change to the Modern AI's decisions, to a Modern rule or to
 // anything else this battle reaches moves these values; take the reported
 // ones and say in the commit message which behaviour changed and why. A value
@@ -63,8 +70,8 @@ import (
 // build is a lockstep defect, never a reason to update.
 const (
 	lockModernAITicks     = onlineModernSpan
-	lockModernAIRun       = "4a0c3019b729f45156bc8825b1530b34153ae0624614eb1372b61ad34f172492"
-	lockModernAIRehearsal = "15b9dfe98d242faf6a8811e701d35b1d1478a78a284f51f7d6ad7d565edc2dbc"
+	lockModernAIRun       = "262247149d4091793f6fa7c7e711f047ad86d10339ebbe8d0ccc480d737cb5c0"
+	lockModernAIRehearsal = "f6e1f2ed594020599f56ab18866c8fcb4910e26608a61907b269b86775ab7b4b"
 )
 
 func TestOnlineModernAIFingerprintIsLocked(t *testing.T) {
