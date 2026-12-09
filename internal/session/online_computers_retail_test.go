@@ -63,6 +63,10 @@ func onlineScriptedRun(t *testing.T, s *Session, config EffectiveMatchConfig, ti
 // commands (the run drives the movement, build and fire script alone). A
 // change to them is a protocol change for every human-only room, which
 // released clients would refuse at Ready.
+//
+// The 2026-12-08 Modern movement policies re-recorded every value (see
+// internal/headless rules_lock_retail_test.go): clients from before them
+// cannot share a room with clients after them.
 func TestOnlineHumanOnlyRoomsAreLocked(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -73,21 +77,21 @@ func TestOnlineHumanOnlyRoomsAreLocked(t *testing.T) {
 		final     string
 	}{
 		{"two seats", false, []uint8{0, 0},
-			"3991e492aab92fd560799beaf49a0a88916b055c2f3ddaf16f5e4ac5d6df1319",
-			"ddf7f0fdf27408d251f098e5366b8dd0f2d1b011792f7a600c3cdf3523d098d7",
-			"636e71d3c35447e094f074f55e2acf88036ada86059ee1340025e5a40ca192cc"},
+			"827939ad3beee3abe72ca0d2ba5af98206c2f4e688b46e6eb42b68a3c47214c7",
+			"04b4d86805a48c9c7093af6c0919eac50decbfe98475eb1341d4583e7b0504c0",
+			"cbf026d9760ed7ae3db0df67584d2ac984cb49e8be446627f7c0602be4782e94"},
 		{"three seats", false, []uint8{0, 0, 0},
-			"5ba0f5eee87de4b646b8e93751d52f2e53ef3adecdd2f3fb4f8f80bc613539cf",
-			"7e4cb57f427941d237df914b9b672be6cc0445ca60cc87c99f432c08ca6c74e3",
-			"25ef2f3e16580b8f6dbbfb0a89a8fe2c912d58952a630f1b74a38a418a863a89"},
+			"fa488368f30287d3a2729079f224df7ba013ba07f838d83f0c45558e86b87407",
+			"00b0e136b4a778099f5c44c5c509a5b2577d2cbccdc4f53d9973c9d6d8771d66",
+			"9a3ba0f7389f5e4b8013fdd1a2cea9fa1b2ed49315ce01a341e8dc822af02ff4"},
 		{"two survivors", true, []uint8{0, 0},
-			"b7a8bfe395a00ffe5a8ede5980e0cd626218ee6a4fab66110fd053d31538929f",
-			"9e6bd2b49eca961147fd013d1fd661d5cbc3081941a60249e55fdd54c21a1be5",
-			"55c8d0cee569aaab56ad70902b0ff7d3d71481a79bfaa58011d78ef49fe5c18c"},
+			"0aa902625fa51437b5033aa54a3f8f3e077bc0eabb969f8fffbb8ec30a2ba4bc",
+			"105376cc0227afb96fa0849a3878cc5838c0105e046edd31b4057727f93a6759",
+			"3e305e972cd7237895e677fcd263ea3b4d1081f50a6786bddc5a7222ff17e1d1"},
 		{"three survivors", true, []uint8{0, 0, 0},
-			"af5fce2691ae294e4bef0ad1be0595e5cfa59da30728114029954a3af2091fa1",
-			"dd8184a0385b3974f0de7bc2118ae9dd5a5adca1debcec58fa296e8ed7cf3009",
-			"2f14c30e90aadc9058f479217d154b5b2619943ba0a11403330ac8532faa67f3"},
+			"794cac98606ca72209b7d0bc78500eff9cd3784e8561005658cdb83c2d44288a",
+			"c016f5a44059b1205d05dbb9e0b586dbf0fd2704a5d9231dd44cc6fe35e988aa",
+			"c915f5d36156238f2931684ddb9b565a46316aba7d7d950907844d0a32deb9bb"},
 	} {
 		pace := survival.Pace(0)
 		if tc.survival {

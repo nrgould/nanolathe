@@ -5200,9 +5200,10 @@ pathfinding laboratory's adopted set answers `Quiet` as Modern does; its other s
 
 **Determinism and fingerprints.** Integer tick arithmetic on committed
 movement state, written at the admission and the goal install; no map is iterated and neither random stream is drawn. Strict 3.1 and Community 3.9 fingerprints do not move. The Modern
-fingerprints of the ashap plateau match and the benchmark scene move, and
-the ashap match now ends at tick 47,880 instead of running to 54,000. The
-fingerprint is the same at GOMAXPROCS 1, 2 and 16, repeated, and on amd64.
+fingerprints of the ashap plateau match and the benchmark scene move; the
+values locked in `internal/headless` are those of all the 2026-12-08
+policies together. The fingerprint is the same at GOMAXPROCS 1, 2 and 16,
+repeated, and on amd64.
 
 **Verification.** `movement.TestModernQuietRepathBacksOff` (fifteen, thirty,
 sixty, sixty; moving on, another unit, no refusal, a new goal and another
