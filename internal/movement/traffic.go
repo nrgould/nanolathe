@@ -81,6 +81,12 @@ type Traffic struct {
 	// over eight ticks. A search looks at less ground when many are asking.
 	BusyScale int32
 	BusyWork  int32
+	// Quiet, when positive, quiets a ground mover a unit keeps refusing
+	// (repath_held.go; docs/DESIGN_MOVEMENT_PATH.md "Modern quiet refusal"):
+	// its route searches back off to at most Quiet ticks apart while the same
+	// unit refuses it and it has not moved, and its order's unchanged goal is
+	// not installed again while it is refused.
+	Quiet uint32
 }
 
 // trafficState is one mover's traffic bookkeeping, dense by handle, never
@@ -106,6 +112,13 @@ type trafficState struct {
 	// hasGoal marks a unit whose present goal is goalX, goalZ.
 	hasGoal      bool
 	goalX, goalZ numeric.Fixed
+	// quietBlocker is the unit that refused the mover at its admission at
+	// tick quietAt, quietStamp the mover's commit tick then, and quietLevel
+	// how many admissions in a row found it so (repath_held.go).
+	quietBlocker int32
+	quietStamp   uint32
+	quietAt      uint32
+	quietLevel   uint8
 }
 
 // LabStats counts what the traffic policy did, for cost accounting that does

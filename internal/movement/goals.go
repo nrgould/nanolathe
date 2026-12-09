@@ -104,6 +104,19 @@ func (s *System) installGroundPayload(owner pool.Handle, n *orders.Node, goal pa
 	if s == nil || n == nil {
 		return false
 	}
+	// Modern does not hand a refused unit its bound order's unchanged goal
+	// again: the reinstall would only cancel its search, reset its throttle
+	// and turn it along a straight line toward the goal. The pending clear is
+	// what the reinstall leaves on n (docs/DESIGN_MOVEMENT_PATH.md "Modern
+	// quiet refusal").
+	if s.quietKeepsGoal(owner, n, goal) {
+		n.Satisfied &^= goalPendingMask
+		if g := handleRow(s.moveGoals, owner); g != nil {
+			g.x, g.z = x, z
+		}
+		return true
+	}
+	s.clearQuiet(owner)
 	// Handing the controller a goal raises `0x80` on the record that owns what
 	// the slot held [04 R-ORD-01 §9]. When that is n itself the closing clear
 	// below cancels it, which is the "never observable from an installer" case.

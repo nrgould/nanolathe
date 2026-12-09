@@ -73,12 +73,6 @@ type ArrivePilot struct {
 	// moves on, when its order is given another place, and when its row is
 	// reset. Zero keeps a fixed arriveCheckEvery.
 	SealedMaxWait uint32
-	// Boxed lets a unit far from its place settle where it stands once no
-	// reading of Modern routes through friends finds it a route
-	// (System.throughExhausted): every way on is held by ground, structures,
-	// another player's units or friends that do not move, and pressing
-	// against them gains nothing.
-	Boxed bool
 	// Builders gives a builder approaching a build or assist site a place
 	// of its own among the footprints its order's approach goal counts as
 	// arrival: within its build reach of the site (visitBuilder).

@@ -533,7 +533,9 @@ func (p *pathProvider) Poll(player int) (path.Request, path.PollResult) {
 	}
 	// This is the follower's admission boundary: the timestamp is not a
 	// submission-time snapshot, and the flag stays armed until publication
-	// [04 R-MOV-01 §7][04 R-PATH-01 §6].
+	// [04 R-MOV-01 §7][04 R-PATH-01 §6]. Modern's quiet back-off counts the
+	// admission first (docs/DESIGN_MOVEMENT_PATH.md "Modern quiet refusal").
+	p.system.noteQuietAdmission(h, route.LastRequestTick, p.tick)
 	route.LastRequestTick = p.tick
 	route.firstHold = 0
 	p.dropRequest(player, h)

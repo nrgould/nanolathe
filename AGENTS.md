@@ -205,7 +205,9 @@ Current policies: [terrain admission](docs/DESIGN_WEAPONS_PROJECTILES.md#231-mod
 [learned terrain](docs/DESIGN_MOVEMENT_PATH.md#modern-learned-terrain), and
 [group-order spreading](docs/DESIGN_MOVEMENT_PATH.md#modern-group-order-spreading), and
 [bounded path work](docs/DESIGN_MOVEMENT_PATH.md#modern-bounded-path-work), and
-[parallel path batches](docs/DESIGN_MOVEMENT_PATH.md#modern-parallel-path-batches), and
+[parallel path batches](docs/DESIGN_MOVEMENT_PATH.md#modern-parallel-path-batches)
+with its [rounds beside publication](docs/DESIGN_MOVEMENT_PATH.md#modern-rounds-beside-publication)
+(user-authorized 2026-12-08), and
 [bucket open lists](docs/DESIGN_MOVEMENT_PATH.md#modern-bucket-open-list), and
 [group destination slots](docs/DESIGN_INTERFACE_HUD_INPUT.md#modern-group-destination-slots), and
 [unreachable moves](docs/DESIGN_MOVEMENT_PATH.md#modern-unreachable-moves), and
@@ -218,8 +220,13 @@ Current policies: [terrain admission](docs/DESIGN_WEAPONS_PROJECTILES.md#231-mod
 [search weight](docs/DESIGN_MOVEMENT_PATH.md#modern-search-weight),
 [prompt re-routing](docs/DESIGN_MOVEMENT_PATH.md#modern-prompt-re-routing),
 [route claims](docs/DESIGN_MOVEMENT_PATH.md#modern-route-claims),
-[arrival places](docs/DESIGN_MOVEMENT_PATH.md#modern-arrival-places) and
-[routes through friends](docs/DESIGN_MOVEMENT_PATH.md#modern-routes-through-friends), and
+[arrival places](docs/DESIGN_MOVEMENT_PATH.md#modern-arrival-places) (with
+its sealed-question back-off and builders at a site, user-authorized
+2026-12-08),
+[routes through friends](docs/DESIGN_MOVEMENT_PATH.md#modern-routes-through-friends),
+[standoffs](docs/DESIGN_MOVEMENT_PATH.md#modern-standoffs) and
+[quiet refusal](docs/DESIGN_MOVEMENT_PATH.md#modern-quiet-refusal)
+(user-authorized 2026-12-08), and
 [wave air targets](docs/DESIGN_SESSIONS_AI_SAVE.md#modern-wave-air-targets), and
 [Modern AI move retention](docs/DESIGN_UNITS_ORDERS_COB.md#modern-ai-move-retention), and
 [repair-pad queue](docs/DESIGN_MOVEMENT_PATH.md#modern-repair-pad-queue), and

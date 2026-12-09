@@ -225,9 +225,12 @@ func All() []Set {
 	next("next-v3-to", to(calm(third(150, 2, 150))))
 	// Measured with the flat fifteen; it now answers Modern's throttle, which
 	// added held followers after the adoption, and Modern's sealed-question
-	// back-off, adopted 2026-12-08 ("Modern arrival places").
+	// back-off, adopted 2026-12-08 ("Modern arrival places"), and its
+	// standoffs, builder places and quiet refusal, adopted 2026-12-09.
 	modern := with(adopted, func(t *movement.Traffic) {
-		t.Pilot = movement.Pilots{claims, movement.ArrivePilot{Places: true, Exchange: true, Stuck: 20, StuckParked: true, Sealed: 150, SealedMaxWait: 256}}
+		t.Pilot = movement.Pilots{claims, movement.ArrivePilot{Places: true, Exchange: true, Stuck: 20, StuckParked: true, Sealed: 150, SealedMaxWait: 256, Builders: true}}
+		t.Standoff = 30
+		t.Quiet = 60
 	})
 	add(Adopted, rules{traffic: modern, repath: 15, modernRepath: true}, smooth)
 
