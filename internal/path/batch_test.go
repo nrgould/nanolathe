@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
+	"github.com/nanolathe-gg/nanolathe/internal/sim/checkpoint"
 )
 
 // Nanolathe Modern parallel path batches (docs/DESIGN_MOVEMENT_PATH.md
@@ -481,5 +482,79 @@ func TestPathBatchDeferredSetupRunsInTheRound(t *testing.T) {
 		if p.setupCharged == 0 {
 			t.Fatalf("allowance %d: no setup work was charged", allowance)
 		}
+	}
+}
+
+// A round its owner holds runs after the call — started, then joined and
+// settled — and computes exactly what the call would have run itself: the
+// same publications, charges and latched state on one processor or many.
+// Until it is finished a checkpoint refuses the scheduler, and a call that
+// finds one still held finishes it before deciding anything.
+func TestPathBatchHeldRoundMatchesUnheld(t *testing.T) {
+	run := func(procs int, hold bool) ([]batchPublication, batchState) {
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(procs))
+		p := newBatchProviderFixture(4, 300)
+		var published []batchPublication
+		var tick uint32
+		s := NewScheduler(p.search, func(r Request, points []Point, status Status) {
+			published = append(published, batchPublication{Tick: tick, Unit: r.Unit, Points: append([]Point(nil), points...), Status: status})
+		})
+		s.SetCandidateProvider(p)
+		s.SetStepAllowance(66650)
+		for i := 0; i < 12; i++ {
+			player := i & 1
+			start, goal := Cell{X: int32(1 + i), Z: int32(2 + 3*i)}, PointGoal(Cell{X: int32(60 - 2*i), Z: int32(45 - 3*i)}, 0)
+			if player == 1 {
+				start, goal = Cell{X: int32(62 - i), Z: int32(1 + 3*i)}, PointGoal(Cell{X: int32(3 + i), Z: int32(40 - 2*i)}, 0)
+			}
+			p.queue[player] = append(p.queue[player], Request{Unit: pool.Handle(10 + i), Player: uint8(player), Start: start, Goal: goal, Activation: uint64(i + 1)})
+		}
+		for tick = 1; tick <= 60; tick++ {
+			if !hold {
+				s.Tick(tick)
+				continue
+			}
+			s.HoldRound()
+			s.Tick(tick)
+			if s.RoundHeld() {
+				var sum checkpoint.Summary
+				if err := s.AppendCheckpointSummary(&sum); err == nil {
+					t.Fatalf("call %d: a checkpoint summarized a held round", tick)
+				}
+			}
+			s.StartRound()
+			s.FinishRound()
+			if s.RoundHeld() {
+				t.Fatalf("call %d: a finished round is still held", tick)
+			}
+		}
+		return published, batchStateOf(s)
+	}
+	plain, plainState := run(1, false)
+	if len(plain) < 8 {
+		t.Fatalf("only %d publications; the comparison proves little", len(plain))
+	}
+	for _, procs := range []int{1, 2, max(runtime.NumCPU(), 4)} {
+		held, heldState := run(procs, true)
+		if !reflect.DeepEqual(plain, held) || !reflect.DeepEqual(plainState, heldState) {
+			t.Fatalf("GOMAXPROCS %d: a held round computes what the call would not", procs)
+		}
+	}
+
+	// A held round nobody finishes is finished by the next call, first.
+	p := newBatchProviderFixture(2, 1<<30)
+	var published []pool.Handle
+	s := NewScheduler(p.search, func(r Request, _ []Point, _ Status) { published = append(published, r.Unit) })
+	s.SetCandidateProvider(p)
+	s.SetStepAllowance(66650)
+	p.queue[0] = []Request{{Unit: 1, Start: Cell{X: 0, Z: 1}, Goal: PointGoal(Cell{X: 1, Z: 3}, 0)}}
+	s.HoldRound()
+	s.Tick(1)
+	if !s.RoundHeld() || len(published) != 0 {
+		t.Fatalf("held call: held %v, published %v; want the round held and nothing published", s.RoundHeld(), published)
+	}
+	s.Tick(2)
+	if s.RoundHeld() || len(published) != 1 || published[0] != 1 {
+		t.Fatalf("next call: held %v, published %v; want the held round settled", s.RoundHeld(), published)
 	}
 }

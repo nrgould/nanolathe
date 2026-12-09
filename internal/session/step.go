@@ -810,16 +810,48 @@ func (s *Session) stepPlayerPhase(tick uint32) {
 	// Path scheduler first [R-CORE-01 §4.4.1]. Requests submitted by the live
 	// unit sweep are serviced here at the phase-5 path boundary; an already
 	// published route is consumed exactly once.
-	if s.Movement != nil && s.Movement.Scheduler != nil {
-		s.Movement.Scheduler.Tick(tick)
-	} else if s.Path != nil {
-		s.Path.Tick(tick)
+	// Under a Modern batching set a pump's call admits and budgets its round
+	// but expands nothing: ExecuteStep holds the round to run after the
+	// tick's last writer, beside publication.
+	if sched := s.pathScheduler(); sched != nil {
+		sched.Tick(tick)
 	}
 	// Per player 0..9 ascending: orders/work, then that player's stamp sweep
 	// [R-CORE-01 §4.4.1]. No map-defined player order [ON-09] (I1). The
 	// sensor/deadline pass runs inside the local viewing player's iteration
 	// [R-SENSOR-01].
 	s.tickPlayers(tick)
+}
+
+// pathScheduler is the session's one path scheduler [04 §7.3][P0-I03].
+func (s *Session) pathScheduler() *path.Scheduler {
+	if s.Movement != nil && s.Movement.Scheduler != nil {
+		return s.Movement.Scheduler
+	}
+	return s.Path
+}
+
+// publishBesidePathRound publishes the tick's frame while the helpers expand
+// its held path batch round, then joins and settles the round on this
+// goroutine in admission order. Publication reads the world and writes only
+// publication-owned state — the frame, the wreck record, the unit identities,
+// the staged-event reset and the fog rebuild's mode bit — none of which a
+// search reads, so the round computes what it would have computed alone
+// (docs/DESIGN_MOVEMENT_PATH.md "Modern parallel path batches"). Without a
+// frame buffer there is nothing to overlap, and the developer overlay reads
+// the scheduler's own workspace, so both join first.
+func (s *Session) publishBesidePathRound(tick uint32) {
+	sched := s.pathScheduler()
+	if !sched.RoundHeld() || s.Snapshot == nil || s.developerDiagnostics {
+		sched.FinishRound()
+		s.publishSnapshot(tick)
+		return
+	}
+	sched.StartRound()
+	// Deferred so a panic in publication still joins the helpers before the
+	// stack unwinds past the state they read.
+	defer sched.FinishRound()
+	s.publishSnapshot(tick)
 }
 
 // stepFeatureLifecyclePhase is phase 6 of the authoritative tick [01 §4.4].
@@ -1380,12 +1412,16 @@ func (s *Session) ExecuteStep(plan StepPlan) {
 		if s.checkpointAdmission != nil {
 			s.checkpointAdmission.ticked = true
 		}
+		// Phase 5's Modern path batch round is held past the tick's last
+		// writer: its searches read the finished tick while it is published.
+		s.pathScheduler().HoldRound()
 		s.stepOneSubTick(tick)
 		executed = true
-		s.replayTickEnded(tick) // a recorder's tick count and 30-tick checksum (DESIGN_MULTIPLAYER §10)
 		// Publication is outside the phase registry and follows sharing/result
-		// work for every completed sub-tick [01 §4.4][03 §2.4][I6].
-		s.publishSnapshot(tick)
+		// work for every completed sub-tick [01 §4.4][03 §2.4][I6]. A held
+		// Modern path round runs beside it and is settled before it returns.
+		s.publishBesidePathRound(tick)
+		s.replayTickEnded(tick) // a recorder's tick count and 30-tick checksum (DESIGN_MULTIPLAYER §10)
 		s.recordPublication(tick)
 		if s.publicationObserver != nil {
 			s.publicationObserver(s.Snapshot.Current())

@@ -310,6 +310,11 @@ func (s *Scheduler) CollectCheckpointReferences(c *CheckpointContext) (added int
 	if s == nil || c == nil {
 		return 0, pathCheckpointError("paths", errors.New("missing scheduler or context"))
 	}
+	if s.held.armed {
+		// A held batch round is settled before its tick ends; no boundary a
+		// checkpoint sees holds one.
+		return 0, pathCheckpointError("paths.round", errors.New("batch round still held"))
+	}
 	if field, err := validateCheckpointScheduler(s, c); err != nil {
 		return 0, pathCheckpointError("paths."+field, err)
 	}
@@ -370,6 +375,9 @@ func (s *Scheduler) CollectCheckpointReferences(c *CheckpointContext) (added int
 func (s *Scheduler) AppendCheckpointSummary(out *checkpoint.Summary) error {
 	if s == nil || out == nil {
 		return pathCheckpointError("paths.summary", errors.New("missing scheduler or summary"))
+	}
+	if s.held.armed {
+		return pathCheckpointError("paths.summary", errors.New("batch round still held"))
 	}
 	out.Word(uint64(int64(s.base)))
 	checkpointSummaryBool(out, s.baseSet)

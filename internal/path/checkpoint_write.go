@@ -16,6 +16,11 @@ func (s *Scheduler) WriteCheckpoint(e *checkpoint.Encoder, c *CheckpointContext)
 		e.Fail(errors.New("missing scheduler or context"))
 		return e.Err()
 	}
+	if s.held.armed {
+		e.Field("paths.round")
+		e.Fail(errors.New("batch round still held"))
+		return e.Err()
+	}
 	if field, err := validateCheckpointScheduler(s, c); err != nil {
 		e.Field("paths." + field)
 		e.Fail(err)

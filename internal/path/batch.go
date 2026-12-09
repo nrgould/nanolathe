@@ -14,14 +14,17 @@ import (
 // search runs in 100-pop slices until it publishes, and only then is the next
 // request polled [04 R-PATH-01 §6]. Under the Modern rule set the scheduler
 // instead latches up to a fixed number of admitted searches and expands them
-// together, in at most two rounds a call. A round is fixed before it starts —
-// which searches, in admission order, and how many pops each may take — and
-// is a function of simulation state alone. The searches of a round expand
-// concurrently, each on its own storage, against inputs nothing writes until
-// the round has joined; the simulation goroutine then charges every search's
-// work and publishes the finished ones in admission order. Which goroutine
-// ran which search, and how many ran at once, cannot reach anything the
-// scheduler computes.
+// together, in one round a call. A round is fixed before it starts — which
+// searches, in admission order, and how many pops each may take — and is a
+// function of simulation state alone. The call admits and plans the round;
+// a session holds it (HoldRound) and runs it after the tick's last writer,
+// beside frame publication (StartRound), and joins and settles it before the
+// tick ends (FinishRound). The searches of a round expand concurrently, each
+// on its own storage, against inputs nothing writes until the round has
+// joined; the simulation goroutine then charges every search's work and
+// publishes the finished ones in admission order. Which goroutine ran which
+// search, and how many ran at once, cannot reach anything the scheduler
+// computes.
 
 // batchProvider is the optional boundary of Modern parallel path batches. A
 // provider that does not implement it, or answers zero, keeps the retail
@@ -145,19 +148,37 @@ func (s *Scheduler) recordBatchTrace(req Request, work WorkResult, tick uint32) 
 // (docs/DESIGN_MOVEMENT_PATH.md "Modern parallel path batches").
 const batchRounds = 2
 
+// heldRound is what one Modern batch call keeps from the call that planned
+// its first round until FinishRound has settled its last.
+type heldRound struct {
+	// armed marks a planned round FinishRound has not yet settled, and
+	// started one StartRound has opened and handed to the helpers.
+	armed, started bool
+	tick           uint32
+	bp             batchProvider
+	// The call's admission inputs, and total the work it has left, for the
+	// rounds after the first.
+	maxSearches int
+	popCap      int32
+	total       int32
+	bound       workBoundProvider
+	sweepStop   bool
+}
+
 // tickBatch is one scheduler call under Modern parallel path batches, after
 // the call's shares have been added and total is the call's work. Polling,
 // its charges, the idle-run batching and the bounded-work stop are retail's
 // admission loop; what differs is that admission does not wait for the
 // latched searches to finish, and that the latched searches expand together
-// in at most batchRounds rounds a call.
+// in one round a call.
 //
-// A round first hands the searches already latched their budgets, then fills
-// the free places, then hands the searches it admitted theirs from what is
-// left, and only then expands them all together. A call runs at most
-// batchRounds rounds; a place a search frees in the last of them is filled by
-// the next call.
-func (s *Scheduler) tickBatch(tick uint32, bp batchProvider, maxSearches int, popCap int32, total int32, bound workBoundProvider, sweepStop bool) {
+// The call first hands the searches already latched their budgets, then
+// fills the free places, then hands the searches it admitted theirs from
+// what is left. That fixes the round. Unless the scheduler's owner held it
+// (HoldRound), the call then runs and settles it; a held round runs when
+// the owner starts it and is settled when the owner finishes it. A place a
+// search frees in the round is filled by the next call.
+func (s *Scheduler) tickBatch(tick uint32, bp batchProvider, maxSearches int, popCap int32, total int32, bound workBoundProvider, sweepStop bool, hold bool) {
 	// A request the retail scheduler latched before a switch to a batching
 	// set becomes the first latched search; nothing it did is repeated.
 	if s.active != nil {
@@ -170,44 +191,116 @@ func (s *Scheduler) tickBatch(tick uint32, bp batchProvider, maxSearches int, po
 	for i := range s.latched {
 		s.latched[i].spent = 0
 	}
-	for range batchRounds {
-		s.round.reset()
-		// The searches already latched are handed their budgets before
-		// anything is polled, as the retail loop continues its active search
-		// before it polls [04 R-PATH-01 §6]: the admission loop sees only
-		// what they leave of the total.
-		s.planBatch(popCap, total)
-		if reserved := s.round.pool; total-reserved > 0 && len(s.latched) < maxSearches {
-			total = s.admitBatch(tick, bp, maxSearches, total-reserved, bound, sweepStop) + reserved
-		}
-		// The searches admitted now are handed theirs from what is left.
-		s.planBatch(popCap, total)
-		var ran bool
-		if total, ran = s.runBatchRound(tick, bp, total); !ran {
-			break
-		}
+	s.held = heldRound{tick: tick, bp: bp, maxSearches: maxSearches, popCap: popCap, total: total, bound: bound, sweepStop: sweepStop}
+	s.planRound()
+	if !hold {
+		s.FinishRound()
 	}
-	// What a swept player's searches did not spend is credited as polls, as
-	// the retail loop credits it at the stop (docs/DESIGN_MOVEMENT_PATH.md
-	// "Modern bounded path work").
+}
+
+// planRound fixes the call's next round. The searches already latched are
+// handed their budgets before anything is polled, as the retail loop
+// continues its active search before it polls [04 R-PATH-01 §6]: the
+// admission loop sees only what they leave of the total. The searches
+// admitted then are handed theirs from what is left.
+func (s *Scheduler) planRound() {
+	h := &s.held
+	s.round.reset()
+	s.planBatch(h.popCap, h.total)
+	if reserved := s.round.pool; h.total-reserved > 0 && len(s.latched) < h.maxSearches {
+		h.total = s.admitBatch(h.tick, h.bp, h.maxSearches, h.total-reserved, h.bound, h.sweepStop) + reserved
+	}
+	s.planBatch(h.popCap, h.total)
+	h.armed, h.started = true, false
+}
+
+// HoldRound asks the scheduler's next call to leave its Modern batch round
+// to the caller, who must finish it (FinishRound) before anything else of the
+// simulation runs: a session holds it to run beside frame publication. Under
+// the retail scheduler the call plans no round, and there is nothing to
+// finish.
+func (s *Scheduler) HoldRound() {
+	if s != nil {
+		s.hold = true
+	}
+}
+
+// RoundHeld reports whether a planned batch round awaits FinishRound.
+func (s *Scheduler) RoundHeld() bool { return s != nil && s.held.armed }
+
+// StartRound opens a held round's members on the calling goroutine — the
+// simulation goroutine — and hands the round to the idle helpers, which
+// expand it while the caller goes on. Until FinishRound returns, the caller
+// may only read simulation state: the searches read it. Nothing is handed out
+// on a host with one processor, and FinishRound then runs every search.
+func (s *Scheduler) StartRound() {
+	if s == nil || !s.held.armed || s.held.started {
+		return
+	}
+	s.openRound()
+	s.held.started = true
+	// Every search may go to a helper: the caller is busy with publication.
+	s.round.start(len(s.round.items))
+}
+
+// FinishRound joins a held round — the calling goroutine expands whatever no
+// helper has taken, then waits for the helpers — and settles it on the
+// calling goroutine in admission order: work charged, finished routes
+// published. A round that was never started is opened and run here. What a
+// swept player's searches did not spend is then credited as polls, as the
+// retail loop credits it at the stop (docs/DESIGN_MOVEMENT_PATH.md "Modern
+// bounded path work"). Without a held round it does nothing.
+func (s *Scheduler) FinishRound() {
+	if s == nil {
+		return
+	}
+	// A hold no call took (the tick never reached the scheduler) lapses.
+	s.hold = false
+	if !s.held.armed {
+		return
+	}
+	// The first round may have run beside publication; the rest of the
+	// call's rounds run here, each planned from what the one before left.
+	for rounds := 1; s.joinRound() && rounds < batchRounds; rounds++ {
+		s.planRound()
+	}
+	s.held = heldRound{}
 	for p := range s.parked {
 		s.serviceCount[p] += s.parked[p]
 		s.parked[p] = 0
 	}
 }
 
+// joinRound runs the call's planned round to its end on the calling
+// goroutine — opening it first unless StartRound did, expanding whatever no
+// helper has taken and waiting for the helpers — and settles it. It reports
+// whether the round had any member.
+func (s *Scheduler) joinRound() bool {
+	if !s.held.started {
+		s.openRound()
+		s.held.started = true
+		// The caller takes part, so one search fewer goes to a helper.
+		s.round.start(len(s.round.items) - 1)
+	}
+	s.round.join()
+	s.held.armed = false
+	ran := len(s.round.units) > 0
+	s.settleRound(s.held.tick, s.held.bp)
+	return ran
+}
+
 // chargeBatch charges a batched search's work to its player: first from what
-// the player's swept polling parked this call, then from its accumulator and
-// the call's total, which may go below zero as a retail continuation's does
-// [04 R-PATH-01 §6].
-func (s *Scheduler) chargeBatch(player int, charge int32, total int32) int32 {
+// the player's swept polling parked this call, then from its accumulator
+// and the call's total, which may go below zero as a retail continuation's
+// does [04 R-PATH-01 §6].
+func (s *Scheduler) chargeBatch(player int, charge int32) {
 	if charge <= 0 {
-		return total
+		return
 	}
 	from := min(charge, s.parked[player])
 	s.parked[player] -= from
 	s.accumulator[player] -= charge - from
-	return total - (charge - from)
+	s.held.total -= charge - from
 }
 
 // planBatch hands the round's budgets to the latched searches that have none
@@ -317,31 +410,29 @@ func (s *Scheduler) admitBatch(tick uint32, bp batchProvider, maxSearches int, t
 	return total
 }
 
-// runBatchRound expands every latched search that was handed a budget,
-// concurrently, then charges and publishes in admission order. It reports
-// whether any search had a budget.
+// openRound names the round's members, opens (or finds) their searches on
+// the simulation goroutine in admission order and adds them to the round. A
+// member is every latched search that was handed a budget, and every one
+// whose setup ray is still deferred, whatever its budget, so no call ends
+// with a setup pending.
 //
 // The members are named by unit before anything is opened or published, and
 // each is looked up again before it is touched: a publication that cancelled
 // a member's request leaves nothing of it to resume or settle.
-func (s *Scheduler) runBatchRound(tick uint32, bp batchProvider, total int32) (int32, bool) {
+func (s *Scheduler) openRound() {
 	round := &s.round
 	round.units = round.units[:0]
+	round.items = round.items[:0]
 	for i := range s.latched {
 		if s.latched[i].budget > 0 || s.latched[i].pending {
 			round.units = append(round.units, s.latched[i].req.Unit)
 		}
 	}
-	if len(round.units) == 0 {
-		return total, false
-	}
-	// Open (or find) each member's search on the simulation goroutine. A
-	// search that has to be set up again — its storage was dropped while it
-	// was latched — is opened again here, and its setup ray runs in the
+	bp, tick := s.held.bp, s.held.tick
+	// A search that has to be set up again — its storage was dropped while
+	// it was latched — is opened again here, and its setup ray runs in the
 	// round and is charged at its settlement, as a retail continuation
-	// charges a setup. A search admitted with its setup deferred takes part
-	// whatever its budget, so no search is left waiting on its setup ray
-	// when the call ends.
+	// charges a setup.
 	for _, unit := range round.units {
 		i := s.latchedIndex(unit)
 		if i < 0 || s.latched[i].budget <= 0 && !s.latched[i].pending {
@@ -349,7 +440,7 @@ func (s *Scheduler) runBatchRound(tick uint32, bp batchProvider, total int32) (i
 		}
 		m := s.latched[i]
 		search, work := bp.OpenBatch(m.req, m.scale, m.slot)
-		total = s.chargeBatch(m.player, int32(work.SetupSteps+work.Pops), total)
+		s.chargeBatch(m.player, int32(work.SetupSteps+work.Pops))
 		if work.Done || search == nil {
 			work.Done = true
 			s.removeLatched(i)
@@ -364,11 +455,16 @@ func (s *Scheduler) runBatchRound(tick uint32, bp batchProvider, total int32) (i
 	// A publication while opening may have cancelled a member opened before
 	// it, and cancellation drops the member's search: it is not resumed.
 	round.items = slices.DeleteFunc(round.items, func(it batchItem) bool { return s.latchedIndex(it.unit) < 0 })
-	round.run()
+}
+
+// settleRound settles a joined round on the simulation goroutine, in
+// admission order: each search's work is charged and a finished one is
+// published.
+func (s *Scheduler) settleRound(tick uint32, bp batchProvider) {
+	round := &s.round
 	for i := range s.latched {
 		s.latched[i].budget, s.latched[i].fromParked = 0, 0
 	}
-	// Settle in admission order.
 	for k := range round.items {
 		it := &round.items[k]
 		i := s.latchedIndex(it.unit)
@@ -378,7 +474,7 @@ func (s *Scheduler) runBatchRound(tick uint32, bp batchProvider, total int32) (i
 		m := s.latched[i]
 		s.latched[i].pending = false
 		work := bp.SettleBatch(m.req, m.scale, m.slot, BatchSlice{Points: it.points, Status: it.status, Done: it.done, Pops: it.pops, SetUp: it.pending, SetupSteps: it.setup, Notified: it.notified})
-		total = s.chargeBatch(m.player, int32(work.SetupSteps+work.Pops), total)
+		s.chargeBatch(m.player, int32(work.SetupSteps+work.Pops))
 		s.latched[i].spent += int32(it.pops)
 		s.recordBatchTrace(m.req, work, tick)
 		if work.Done {
@@ -389,5 +485,4 @@ func (s *Scheduler) runBatchRound(tick uint32, bp batchProvider, total int32) (i
 		}
 	}
 	round.release()
-	return total, true
 }

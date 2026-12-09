@@ -197,7 +197,13 @@ type Scheduler struct {
 	// call ends, so it is zero between calls and is not saved.
 	parked [10]int32
 	// round is the batch's reusable round scratch.
-	round        batchRound
+	round batchRound
+	// hold asks the next call to leave its Modern batch round to the
+	// scheduler's owner (HoldRound); held is that call's round until
+	// FinishRound settles it. Both are clear at every boundary outside a
+	// tick and are not saved.
+	hold         bool
+	held         heldRound
 	traceEnabled bool
 	traces       []Trace
 	traceLimit   int
@@ -561,6 +567,13 @@ func (s *Scheduler) Tick(tick uint32) {
 	if s == nil {
 		return
 	}
+	// A round its owner held and never finished is finished before anything
+	// of this call is decided, so no call plans over an unsettled round.
+	if s.held.armed {
+		s.FinishRound()
+	}
+	hold := s.hold
+	s.hold = false
 	players := s.playerCount
 	// Player count is the first admission gate. An empty/invalid session must
 	// not advance cadence or trigger a replenishment [04 R-PATH-01 §6].
@@ -634,7 +647,7 @@ func (s *Scheduler) Tick(tick uint32) {
 		total += s.accumulator[p]
 	}
 	if batch > 0 {
-		s.tickBatch(tick, bp, batch, popCap, total, bound, sweepStop)
+		s.tickBatch(tick, bp, batch, popCap, total, bound, sweepStop, hold)
 		return
 	}
 	for total > 0 {

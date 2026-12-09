@@ -450,7 +450,10 @@ func pbRun(t *testing.T, c pbCase, rules string, n, ticks int, diagnostic bool, 
 		cpu0 := pbThreadCPU()
 		start := time.Now()
 		got := sc.S.Clock.BeginSubTick()
+		// The tick's Modern path round runs after its writers, as a pump's does.
+		sc.S.pathScheduler().HoldRound()
 		sc.S.stepAuthoritativePhases(got)
+		sc.S.pathScheduler().FinishRound()
 		cost.TickNS[tick-1] = time.Since(start).Nanoseconds()
 		cost.TickCPUNS[tick-1] = pbThreadCPU() - cpu0
 		hash = pbTrajectory(sc, hash)

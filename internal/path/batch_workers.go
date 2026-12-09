@@ -13,9 +13,11 @@ import (
 //
 // A round is a list of searches, each with the heap pops it may take, fixed
 // by the simulation goroutine before the round starts. The simulation
-// goroutine and up to maxBatchHelpers helper goroutines take the searches one
-// at a time in list order until none is left, and the simulation goroutine
-// waits until every helper it handed the round to has finished with it. Each
+// goroutine hands the round to up to maxBatchHelpers idle helper goroutines
+// (start) — a held round's first, before it publishes the frame — then
+// takes part itself and waits until every helper it handed the round to has
+// finished with it (join). The goroutines take the searches one at a time in
+// list order until none is left. Each
 // search resumes on its own storage against inputs nothing writes until the
 // round has joined, so what a search computes, and what the round reports,
 // is the same whichever goroutine resumed it and however many took part. A
@@ -115,33 +117,38 @@ func (r *batchRound) help() {
 	r.work()
 }
 
-// run expands every search of the round and returns when all are done.
-func (r *batchRound) run() {
-	n := len(r.items)
-	if n == 0 {
-		return
-	}
+// start hands the round to at most handouts idle helpers, which expand its
+// searches until none is left. A helper that is busy — with another session's
+// round — is not waited for: the goroutines that do take part share the
+// searches out between them, and join takes whatever is left.
+func (r *batchRound) start(handouts int) {
 	r.next.Store(0)
 	r.fault, r.faulted = nil, false
-	if n > 1 && runtime.GOMAXPROCS(0) > 1 {
-		if jobs := batchHelpers(); jobs != nil {
-			// Hand the round to helpers that are idle now. A helper that is
-			// busy — with another session's round — is not waited for: the
-			// goroutines that do take part share the searches out between
-			// them.
-		handout:
-			for h := 1; h < n; h++ {
-				r.wg.Add(1)
-				select {
-				case jobs <- r:
-				default:
-					r.wg.Done()
-					break handout
-				}
-			}
+	if handouts <= 0 || runtime.GOMAXPROCS(0) <= 1 {
+		return
+	}
+	jobs := batchHelpers()
+	if jobs == nil {
+		return
+	}
+	for range handouts {
+		r.wg.Add(1)
+		select {
+		case jobs <- r:
+		default:
+			r.wg.Done()
+			return
 		}
 	}
-	r.work()
+}
+
+// join expands every search no helper has taken, on the calling goroutine,
+// and returns when every helper the round was handed to has finished with
+// it. A panic a helper recovered is raised again here.
+func (r *batchRound) join() {
+	if len(r.items) != 0 {
+		r.work()
+	}
 	r.wg.Wait()
 	if r.faulted {
 		panic(r.fault)
