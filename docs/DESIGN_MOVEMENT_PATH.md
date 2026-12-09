@@ -5196,7 +5196,7 @@ when the refused unit asks again. A third rule, holding the walk scripts of a
 unit let through for one visit, was measured and dropped: on seed 7 it
 delayed 45,471 walk starts by a tick to save 700 start-and-stop pairs, and
 the policy keeps no change that makes a trip slower. The
-pathfinding laboratory's sets answer `Quiet` zero.
+pathfinding laboratory's adopted set answers `Quiet` as Modern does; its other sets answer zero.
 
 **Determinism and fingerprints.** Integer tick arithmetic on committed
 movement state, written at the admission and the goal install; no map is iterated and neither random stream is drawn. Strict 3.1 and Community 3.9 fingerprints do not move. The Modern
