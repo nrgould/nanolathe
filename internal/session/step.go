@@ -30,6 +30,13 @@ func (s *Session) stepAuthoritativePhases(tick uint32) {
 	// proven no-op for this state, or research-blocked with the marker naming
 	// what is unknown. The global tick is already incremented before phase 1
 	// via BeginSubTick [01 §4.4].
+	// The tick's Modern path round is held past phase 12 (stepOneSubTick);
+	// a caller stepping the phases alone finishes it after them.
+	sched := s.pathScheduler()
+	sched.HoldRound()
+	if !s.inSubTick {
+		defer sched.FinishRound()
+	}
 	s.phaseNetwork(tick)          // 1  implemented (single-player command drain)
 	s.phaseUnits(tick)            // 2  implemented
 	s.phaseProjectiles(tick)      // 3  implemented
@@ -56,7 +63,15 @@ func (s *Session) stepOneSubTick(tick uint32) {
 		return
 	}
 	s.setParityTraceTick(tick)
+	// Phase 5's Modern path batch round is held past the tick's last writer
+	// on every caller, so a test that steps sub-ticks computes the battle
+	// ExecuteStep does: ExecuteStep runs the held round beside publication,
+	// and any other caller finishes it here, at the same point of the tick
+	// (docs/DESIGN_MOVEMENT_PATH.md "Modern rounds beside publication").
+	sched := s.pathScheduler()
+	s.inSubTick = true
 	s.stepAuthoritativePhases(tick)
+	s.inSubTick = false
 
 	// Sharing is the transport tail after phase 12 [01 §4.4].
 	s.stepSharingPhase(tick)
@@ -65,6 +80,9 @@ func (s *Session) stepOneSubTick(tick uint32) {
 	// part of the once-per-pump executor tail [01 §4.4].
 	s.stepResultPhase(tick)
 	s.stepCommunityTickTail(tick)
+	if !s.pathRoundBesidePublication {
+		sched.FinishRound()
+	}
 }
 
 // stepCommunityTickTail is the approved deterministic host-callback boundary.
@@ -1414,8 +1432,9 @@ func (s *Session) ExecuteStep(plan StepPlan) {
 		}
 		// Phase 5's Modern path batch round is held past the tick's last
 		// writer: its searches read the finished tick while it is published.
-		s.pathScheduler().HoldRound()
+		s.pathRoundBesidePublication = true
 		s.stepOneSubTick(tick)
+		s.pathRoundBesidePublication = false
 		executed = true
 		// Publication is outside the phase registry and follows sharing/result
 		// work for every completed sub-tick [01 §4.4][03 §2.4][I6]. A held

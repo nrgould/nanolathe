@@ -3225,8 +3225,11 @@ serial cost after unit movement, and publication left the helpers idle while
 the simulation goroutine built the frame. Running the round beside
 publication puts the two on different cores.
 
-**Modern behavior.** `Session.ExecuteStep` asks the scheduler to hold its
-round (`path.Scheduler.HoldRound`) before each sub-tick. Phase 5's call then
+**Modern behavior.** Every sub-tick asks the scheduler to hold its round
+(`path.Scheduler.HoldRound`) before phase 1, so every caller computes the
+same battle: `Session.ExecuteStep` runs the held round beside publication as
+below, and a caller that steps sub-ticks or phases alone (tests, the path
+benchmark) finishes it at the same point of the tick, before it returns. Phase 5's call then
 plans the round — budgets of the latched searches, admission, budgets of the
 admitted — and returns. After `stepOneSubTick` the session opens the round's
 members on the simulation goroutine in admission order and hands the round to
