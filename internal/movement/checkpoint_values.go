@@ -243,7 +243,7 @@ func writeMovementJamRelease(e *checkpoint.Encoder, c *CheckpointContext, s *Sys
 	m.u32("until", v.until)
 }
 
-// trafficState fields: ahead, goalX, goalZ, hasGoal, round, routeless, routelessFrom, side, sideUntil, steering, through.
+// trafficState fields: ahead, goalX, goalZ, hasGoal, quietAt, quietBlocker, quietLevel, quietStamp, round, routeless, routelessFrom, side, sideUntil, steering, through, walkHold.
 // DESIGN_MULTIPLAYER §16.3.5–§16.3.6; all values are read directly.
 func writeMovementTrafficState(e *checkpoint.Encoder, c *CheckpointContext, s *System, v *trafficState, p string) {
 	m := movementCheckpointRecord{e, c, s, p}
@@ -251,6 +251,10 @@ func writeMovementTrafficState(e *checkpoint.Encoder, c *CheckpointContext, s *S
 	m.i64("goalX", int64(v.goalX))
 	m.i64("goalZ", int64(v.goalZ))
 	m.boolean("hasGoal", v.hasGoal)
+	m.u32("quietAt", v.quietAt)
+	m.i32("quietBlocker", v.quietBlocker)
+	m.u8("quietLevel", v.quietLevel)
+	m.u32("quietStamp", v.quietStamp)
 	m.u16("round", v.round)
 	m.boolean("routeless", v.routeless)
 	m.u32("routelessFrom", v.routelessFrom)
@@ -258,6 +262,7 @@ func writeMovementTrafficState(e *checkpoint.Encoder, c *CheckpointContext, s *S
 	m.u32("sideUntil", v.sideUntil)
 	m.boolean("steering", v.steering)
 	m.u8("through", v.through)
+	m.u8("walkHold", v.walkHold)
 }
 
 // pocketCert fields: grants, order, since, token.

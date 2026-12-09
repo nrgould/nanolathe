@@ -25,6 +25,7 @@ func TestModernTrafficAnswer(t *testing.T) {
 		LegsThroughMovers: true,
 		HeuristicScale:    0x18000, BusyScale: 0x30000, BusyWork: 3000,
 		Through: 2, ThroughAfter: 150,
+		Quiet: 60,
 		Pilot: Pilots{
 			ClaimsPilot{Rank: true, Per: 4, Oncoming: 24},
 			ArrivePilot{Places: true, Exchange: true, Stuck: 20, StuckParked: true, Sealed: 150, SealedMaxWait: 256},

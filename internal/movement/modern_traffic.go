@@ -40,6 +40,10 @@ const (
 	// from the near check's 8 each time it does not ("Modern arrival
 	// places").
 	modernSealedMaxWait = 256
+	// modernQuietCap is the longest wait, in ticks, between the route
+	// searches of a ground mover the same unit keeps refusing ("Modern quiet
+	// refusal"): retail's own throttle period.
+	modernQuietCap = retailRepathDelay
 )
 
 // modernTraffic is Modern's answer, built once: the pilots are values
@@ -64,6 +68,8 @@ var modernTraffic = Traffic{
 	// then every friend.
 	Through:      2,
 	ThroughAfter: modernThroughAfter,
+	// "Modern quiet refusal".
+	Quiet: modernQuietCap,
 	// "Modern route claims" and "Modern arrival places".
 	Pilot: Pilots{
 		ClaimsPilot{Rank: true, Per: modernClaimAlong, Oncoming: modernClaimAgainst},
