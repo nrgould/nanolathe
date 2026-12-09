@@ -3557,8 +3557,11 @@ choice is bounded:
 
 **Tests:** `TestOnlineMatchRequestModernStartingResources`,
 `TestOnlineMatchRequestRoomResourcesAndUnitLimit`,
-`TestSkirmishMenuRetailResourceButtons` and
-`TestOnlineResourcesFollowTheRoomsRules`.
+`TestSkirmishMenuRetailResourceButtons`,
+`TestOnlineResourcesFollowTheRoomsRules` and, on the retail art,
+`TestSkirmishScreenStartsWithFiftyThousandRetail` (the screen climbs to
+50,000 under Modern, the battle starts with 50,000 of each and still holds
+them after 60 ticks, and a Strict 3.1 click brings the row to 10,000).
 
 ## 6. Research map
 

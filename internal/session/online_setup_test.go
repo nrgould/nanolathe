@@ -257,7 +257,11 @@ func TestOnlineMatchRequestRoomResourcesAndUnitLimit(t *testing.T) {
 	builder := SkirmishEntryOptions{}
 	for _, bad := range []OnlineMatchSetup{
 		func() OnlineMatchSetup { s := onlineTestSetup(false, 0, 0); s.Resources = 100; return s }(),
-		func() OnlineMatchSetup { s := onlineTestSetup(false, 0, 0); s.Resources = ModernMaxResources + 500; return s }(),
+		func() OnlineMatchSetup {
+			s := onlineTestSetup(false, 0, 0)
+			s.Resources = ModernMaxResources + 500
+			return s
+		}(),
 		func() OnlineMatchSetup {
 			s := onlineTestSetup(false, 0, 0)
 			s.Rules, s.Resources = StrictRuleSetName, SkirmishMaxResources+500
