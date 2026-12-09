@@ -123,17 +123,27 @@ func TestSkirmishMenuDefaultsAndOpponentCount(t *testing.T) {
 }
 
 func TestSkirmishMenuRetailResourceButtons(t *testing.T) {
+	strict := session.StrictSeats{}.MaxStartingResources()
+	modern := session.ModernSeats{}.MaxStartingResources()
 	for _, tc := range []struct {
 		name string
 		got  int
 		want int
 	}{
-		{"decrement floor", decreaseResource(200), 200},
-		{"decrement", decreaseResource(1000), 500},
-		{"increment from floor quirk", increaseResource(200), 500},
-		{"increment", increaseResource(500), 1000},
-		{"increment cap", increaseResource(9500), 10000},
-		{"increment at cap", increaseResource(10000), 10000},
+		{"decrement floor", decreaseResource(200, strict), 200},
+		{"decrement", decreaseResource(1000, strict), 500},
+		{"increment from floor quirk", increaseResource(200, strict), 500},
+		{"increment", increaseResource(500, strict), 1000},
+		{"increment cap", increaseResource(9500, strict), 10000},
+		{"increment at cap", increaseResource(10000, strict), 10000},
+		{"increment above cap", increaseResource(50000, strict), 10000},
+		{"decrement above cap", decreaseResource(50000, strict), 49500},
+		// Modern starting resources: retail's steps to 10,000, then 5,000.
+		{"modern increment", increaseResource(9500, modern), 10000},
+		{"modern increment past retail cap", increaseResource(10000, modern), 15000},
+		{"modern increment cap", increaseResource(50000, modern), 50000},
+		{"modern decrement", decreaseResource(15000, modern), 10000},
+		{"modern decrement retail", decreaseResource(10000, modern), 9500},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s = %d, want %d", tc.name, tc.got, tc.want)

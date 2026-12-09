@@ -54,9 +54,9 @@ type onlineSettings struct {
 	// the zero value shares them, as every online skirmish did before the
 	// option (required configuration extension 18, DESIGN_MULTIPLAYER §6.7).
 	separateSight bool
-	// resources is a skirmish room's starting metal and energy for every
-	// row, one of onlineResourceSteps; zero is the skirmish default
-	// (session.OnlineMatchSetup.Resources).
+	// resources is the host's starting metal and energy for every row of a
+	// skirmish room, one of onlineResourceSteps; zero is the skirmish
+	// default. A room composes it within its rules (onlineRoomResources).
 	resources int
 	// unitLimit is the room's per-player unit limit; zero is the rule
 	// set's default (session.OnlineMatchSetup.UnitLimit).
@@ -99,8 +99,28 @@ func onlineSettingsOf(r session.MatchConfigRequest) onlineSettings {
 }
 
 // onlineResourceSteps are the lobby's Resources choices, metal and energy
-// alike. The first is the skirmish default.
-var onlineResourceSteps = [...]int{session.SkirmishDefaultMetal, 2000, 5000, session.OnlineMaxResources}
+// alike. The first is the skirmish default; a room's rules offer those up to
+// their MaxStartingResources.
+var onlineResourceSteps = [...]int{session.SkirmishDefaultMetal, 2000, 5000, session.SkirmishMaxResources, 20000, session.ModernMaxResources}
+
+// onlineRoomResources is the starting resources a room composes: the host's
+// choice, brought down to the most its rules offer. The choice itself is
+// kept, so a switch back to rules that offer it finds it again.
+func onlineRoomResources(settings onlineSettings) int {
+	return min(settings.resources, onlineSeatRules(settings.rules).MaxStartingResources())
+}
+
+// onlineNextResources is the Resources button's next choice under rules
+// offering at most most, wrapping to the default.
+func onlineNextResources(current, most int) int {
+	stage := onlineResourceStage(min(current, most))
+	for i := 1; i < len(onlineResourceSteps); i++ {
+		if v := onlineResourceSteps[(stage+i)%len(onlineResourceSteps)]; v <= most {
+			return v
+		}
+	}
+	return onlineResourceSteps[0]
+}
 
 // onlineResourcesOf reads a skirmish configuration's room resources back from
 // its first row, which every row matches (session.NewOnlineMatchRequest);
@@ -260,7 +280,7 @@ func onlineConfig(cs *contentSet, cat *content.Catalog, settings onlineSettings,
 // other archives or loose files can change it.
 func onlineConfigOn(fs vfs.FSOps, cat *content.Catalog, settings onlineSettings, seats []session.OnlineSeat, frozen onlineFrozen) (session.EffectiveMatchConfig, error) {
 	setup := session.OnlineMatchSetup{Rules: settings.rules, Survival: settings.survival, MapName: settings.mapName, Seats: seats, Computers: settings.computers,
-		SimSeed: frozen.seeds[0], CRTSeed: frozen.seeds[1], SideCount: len(session.OnlineSides(cat)), Resources: settings.resources, UnitLimit: settings.unitLimit}
+		SimSeed: frozen.seeds[0], CRTSeed: frozen.seeds[1], SideCount: len(session.OnlineSides(cat)), Resources: onlineRoomResources(settings), UnitLimit: settings.unitLimit}
 	if settings.survival {
 		setup.SurvivalOptions = session.SurvivalOptions{Enabled: true, Pace: settings.pace, NoAir: settings.noAir, NoNaval: settings.noNaval}
 	}

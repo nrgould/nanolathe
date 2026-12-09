@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	resourceMin  = 200
-	resourceMax  = 10000
 	resourceStep = 500
+	// resourceWideStep is the Modern ladder's step above retail's top
+	// (DESIGN_SESSIONS_AI_SAVE "Modern starting resources").
+	resourceWideStep = 5000
 )
 
 // skirmishPlayerCountToken applies the hidden *III..*X selector to the
@@ -103,18 +104,30 @@ func cycleInt(value, min, max, delta int) int {
 	return min + value
 }
 
-func decreaseResource(value int) int {
+// decreaseResource is the row's right click under rules whose ladder stops
+// at most (session.SeatRules.MaxStartingResources). Below retail's top it is
+// retail's step [08 "Skirmish configuration"].
+func decreaseResource(value, most int) int {
+	if most > session.SkirmishMaxResources && value > session.SkirmishMaxResources {
+		return max(value-resourceWideStep, session.SkirmishMaxResources)
+	}
 	value -= resourceStep
-	if value < resourceMin {
-		return resourceMin
+	if value < session.SkirmishMinResources {
+		return session.SkirmishMinResources
 	}
 	return value
 }
 
-func increaseResource(value int) int {
+// increaseResource is the row's left click under rules whose ladder stops at
+// most. Retail's ladder, kept whole under Strict 3.1, brings any value above
+// its top back to the top, as it does a registry value [08 R-SKIR-01 §5].
+func increaseResource(value, most int) int {
+	if most > session.SkirmishMaxResources && value >= session.SkirmishMaxResources {
+		return min(value+resourceWideStep, most)
+	}
 	value += resourceStep
-	if value > resourceMax-1 {
-		value = resourceMax
+	if value > session.SkirmishMaxResources-1 {
+		value = session.SkirmishMaxResources
 	}
 	// Retail's callback has this reachable branch when incrementing the
 	// 200-resource floor [08 "Skirmish configuration"].

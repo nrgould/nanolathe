@@ -42,6 +42,15 @@ func errStartPositionMissing(stored int) error {
 	return fmt.Errorf("Error: Could not find start position number %d on the map!", stored)
 }
 
+// SkirmishMinResources and SkirmishMaxResources bound the setup screen's
+// starting metal and energy ladder [08 R-SKIR-01 §5]. ModernMaxResources is
+// the Modern ladder's top (SeatRules.MaxStartingResources).
+const (
+	SkirmishMinResources = 200
+	SkirmishMaxResources = 10000
+	ModernMaxResources   = 50000
+)
+
 // C8 defaults per [02 §3], [GAP T14] and [08 "Skirmish configuration"].
 const (
 	SkirmishMaxPlayers            = 10 // [GAP T14]

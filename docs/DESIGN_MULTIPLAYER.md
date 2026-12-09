@@ -6654,7 +6654,8 @@ sides' names in index order.
   readiness, the local player's own team, side and colour changed by
   clicking while not ready; the host's settings (game type, Rules, Change
   map through the ordinary map picker, Content (§16.8), Survival's options,
-  the standard skirmish options, Resources and Unit Limit); a chat area whose line Enter opens;
+  the standard skirmish options, Resources up to the rules' maximum
+  (DESIGN_SESSIONS_AI_SAVE "Modern starting resources") and Unit Limit); a chat area whose line Enter opens;
   Ready/Not ready; Start for the host, enabled when everyone present is
   ready, the digests agree and the player count fits the map or Survival's
   limit; Leave. Ready composes, prepares and rehearses off the game

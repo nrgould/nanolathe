@@ -3522,6 +3522,44 @@ Modern save and a load with and without the sidecar flag), `TestTheSettingsFileK
 `TestOnlineLobbyHostChoosesAlliedSight` and, on the retail art,
 `TestSkirmishScreenSharesAlliedSightRetail`.
 
+### Modern starting resources
+
+**Nanolathe Modern policy (user-authorized 2026-12-09).** A row may start
+with up to 50,000 metal and 50,000 energy: the skirmish and Survival setup
+screen's per-row Metal and Energy buttons, and the online lobby host's
+Resources choice for every row of a skirmish room. Modern and Community 3.9
+offer it; Strict 3.1 keeps retail's ladder, 200 to 10,000 `[08 R-SKIR-01 §5]`.
+The decision is `SeatRules.MaxStartingResources` (`StrictSeats`
+`SkirmishMaxResources`, `ModernSeats` `ModernMaxResources`). It adds no random
+draw or per-tick state, and a battle at the default 1,000 is unchanged in
+every mode, so every fingerprint lock is unchanged.
+
+**Policy.** Battle entry is retail's whatever the amount: the row's integer
+becomes the stock and the storage bonus, `max(v, 200)` `[08 R-SKIR-01 §5]`,
+so storage rises with the starting amount and nothing is clipped. Only the
+choice is bounded:
+
+- **Setup screen.** Below 10,000 each click is retail's 500 step, the
+  200→500 rewrite included. Under Modern and Community a left click at 10,000
+  or more adds 5,000, to at most 50,000, and a right click above 10,000 takes
+  5,000 off, to no less than 10,000. Under Strict 3.1 a row above 10,000,
+  from a Modern choice or the settings file, is kept and granted as retail
+  grants a registry value above its ladder; the first left click brings it to
+  10,000 and a right click steps it 500, as retail does.
+- **Online lobby.** The Resources button cycles 1,000, 2,000, 5,000, 10,000,
+  20,000 and 50,000, offering only the steps the room's rules allow.
+  `NewOnlineMatchRequest` refuses an amount above the rules' maximum. The room
+  keeps the host's choice and composes it brought down to that maximum
+  (`onlineRoomResources`), so a Strict 3.1 room plays 10,000 and a switch
+  back finds 50,000 again. The amount travels in each seat's `s32` Metal and
+  Energy (DESIGN_MULTIPLAYER §8.6), so every seat plays the same value.
+  Survival rooms keep the default, as before.
+
+**Tests:** `TestOnlineMatchRequestModernStartingResources`,
+`TestOnlineMatchRequestRoomResourcesAndUnitLimit`,
+`TestSkirmishMenuRetailResourceButtons` and
+`TestOnlineResourcesFollowTheRoomsRules`.
+
 ## 6. Research map
 
 | Behaviour | Owning research |

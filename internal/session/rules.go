@@ -115,10 +115,11 @@ type RuleSet struct {
 // It also answers the skirmish setup's seat questions, which battle entry
 // and the lobby ask before any tick: whether a player may choose where its
 // commander starts, whether players beyond the map's start positions begin
-// at generated starts, and whether the lobby may choose a team's shared
-// sight (docs/DESIGN_SESSIONS_AI_SAVE.md "Modern chosen start positions",
-// "Modern extra start positions", "Modern allied sight"). Strict 3.1 answers
-// as retail, which offers none of them.
+// at generated starts, whether the lobby may choose a team's shared
+// sight and how much starting metal and energy a row may choose
+// (docs/DESIGN_SESSIONS_AI_SAVE.md "Modern chosen start positions",
+// "Modern extra start positions", "Modern allied sight", "Modern starting
+// resources"). Strict 3.1 answers as retail, which offers none of them.
 type SeatRules interface {
 	// ComputerSeatsPerHuman is the most computer seats one human seat may
 	// add, within the lobby's available seats.
@@ -152,6 +153,11 @@ type SeatRules interface {
 	// ("There are too many players enabled for this map") and its battle
 	// entry treats a missing start as fatal [08 R-ENTRY-01 §5].
 	ExtraStarts() bool
+	// MaxStartingResources is the most starting metal, and the most starting
+	// energy, the setup screen and the online lobby offer a row. Retail's
+	// ladder stops at SkirmishMaxResources [08 R-SKIR-01 §5]; battle entry
+	// grants whatever the row holds, and its storage bonus rises with it.
+	MaxStartingResources() int
 }
 
 // StrictSeats is retail's answer: one computer per human machine, hosted by
@@ -177,6 +183,9 @@ func (StrictSeats) AlliedSightChoice() bool { return false }
 
 // ExtraStarts is retail's: a player without a start position is refused.
 func (StrictSeats) ExtraStarts() bool { return false }
+
+// MaxStartingResources is retail's ladder top [08 R-SKIR-01 §5].
+func (StrictSeats) MaxStartingResources() int { return SkirmishMaxResources }
 
 // ModernSeats is the approved Nanolathe online policy for Modern and
 // Community 3.9 (docs/DESIGN_MULTIPLAYER.md §6.6, §15 Q23): a human may add
@@ -206,6 +215,10 @@ func (ModernSeats) AlliedSightChoice() bool { return true }
 // ExtraStarts is the Nanolathe Modern policy approved on 2026-10-18
 // (docs/DESIGN_SESSIONS_AI_SAVE.md "Modern extra start positions").
 func (ModernSeats) ExtraStarts() bool { return true }
+
+// MaxStartingResources is the Nanolathe Modern policy approved on
+// 2026-12-09 (docs/DESIGN_SESSIONS_AI_SAVE.md "Modern starting resources").
+func (ModernSeats) MaxStartingResources() int { return ModernMaxResources }
 
 // UnitLimitRules is the save/restore unit-limit policy seam
 // (DESIGN_SESSIONS_AI_SAVE "Modern save unit limits"). It is the one gameplay

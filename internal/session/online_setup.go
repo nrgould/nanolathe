@@ -140,8 +140,8 @@ type OnlineMatchSetup struct {
 	// len(OnlineSides(cat)). Every seat's Side must be below it.
 	SideCount int
 	// Resources is a skirmish room's starting metal and energy for every
-	// row, OnlineMinResources..OnlineMaxResources; zero is the skirmish
-	// default. Survival keeps the default (Nanolathe online policy: the
+	// row, SkirmishMinResources up to the rule set's MaxStartingResources;
+	// zero is the skirmish default. Survival keeps the default (Nanolathe online policy: the
 	// skirmish screen's per-row resources, set room-wide by the host).
 	Resources int
 	// UnitLimit is the room's per-player unit limit, 20..3276; zero is the
@@ -150,13 +150,6 @@ type OnlineMatchSetup struct {
 	// limit, Modern and Community 3.9 as the top Community source.
 	UnitLimit int
 }
-
-// A room's starting resources share the skirmish screen's resource bounds
-// [08 "Skirmish configuration"].
-const (
-	OnlineMinResources = 200
-	OnlineMaxResources = 10000
-)
 
 // Rows is the configuration's row count for the setup: one human row per
 // seat, one computer row per computer and, in Survival, the attacker row
@@ -225,8 +218,10 @@ func NewOnlineMatchRequest(setup OnlineMatchSetup, options SkirmishEntryOptions,
 	if n < matchMinSeats || n > most {
 		return MatchConfigRequest{}, matchFieldError("setup.seats", fmt.Sprintf("%d..%d seats", matchMinSeats, most))
 	}
-	if setup.Resources != 0 && (setup.Resources < OnlineMinResources || setup.Resources > OnlineMaxResources) {
-		return MatchConfigRequest{}, matchFieldError("setup.resources", fmt.Sprintf("0 for the default or %d..%d", OnlineMinResources, OnlineMaxResources))
+	// A room's starting resources share the skirmish screen's bounds under
+	// the room's rules (SeatRules.MaxStartingResources).
+	if most := set.Seats.MaxStartingResources(); setup.Resources != 0 && (setup.Resources < SkirmishMinResources || setup.Resources > most) {
+		return MatchConfigRequest{}, matchFieldError("setup.resources", fmt.Sprintf("0 for the default or %d..%d under rule set %q", SkirmishMinResources, most, set.Name))
 	}
 	metal, energy := SkirmishDefaultMetal, SkirmishDefaultEnergy
 	if setup.Resources != 0 && !setup.Survival {

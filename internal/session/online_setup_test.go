@@ -193,6 +193,30 @@ func TestOnlineSetupRows(t *testing.T) {
 	}
 }
 
+// Modern starting resources (DESIGN_SESSIONS_AI_SAVE "Modern starting
+// resources"): Modern and Community 3.9 rooms reach 50,000 for every row;
+// Strict 3.1 keeps retail's ladder top and refuses more.
+func TestOnlineMatchRequestModernStartingResources(t *testing.T) {
+	for _, tc := range []struct {
+		rules string
+		most  int
+	}{{StrictRuleSetName, SkirmishMaxResources}, {CommunityRuleSetName, ModernMaxResources}, {ModernRuleSetName, ModernMaxResources}} {
+		set, _ := LookupRuleSet(tc.rules)
+		if got := set.Seats.MaxStartingResources(); got != tc.most {
+			t.Fatalf("rules %q MaxStartingResources = %d, want %d", tc.rules, got, tc.most)
+		}
+		setup := onlineTestSetup(false, 0, 0)
+		setup.Rules, setup.Resources = tc.rules, tc.most
+		r := onlineTestRequest(t, setup)
+		resolveMatch(t, r)
+		for i, seat := range r.Seats {
+			if int(seat.Metal) != tc.most || int(seat.Energy) != tc.most {
+				t.Fatalf("rules %q row %d resources %d/%d, want %d", tc.rules, i, seat.Metal, seat.Energy, tc.most)
+			}
+		}
+	}
+}
+
 // A skirmish room's resources start every row, computers included, and its
 // unit limit reaches the request; zero keeps each default, Survival keeps
 // the default resources, and out-of-range values are refused.
@@ -233,7 +257,12 @@ func TestOnlineMatchRequestRoomResourcesAndUnitLimit(t *testing.T) {
 	builder := SkirmishEntryOptions{}
 	for _, bad := range []OnlineMatchSetup{
 		func() OnlineMatchSetup { s := onlineTestSetup(false, 0, 0); s.Resources = 100; return s }(),
-		func() OnlineMatchSetup { s := onlineTestSetup(false, 0, 0); s.Resources = 20000; return s }(),
+		func() OnlineMatchSetup { s := onlineTestSetup(false, 0, 0); s.Resources = ModernMaxResources + 500; return s }(),
+		func() OnlineMatchSetup {
+			s := onlineTestSetup(false, 0, 0)
+			s.Rules, s.Resources = StrictRuleSetName, SkirmishMaxResources+500
+			return s
+		}(),
 		func() OnlineMatchSetup { s := onlineTestSetup(false, 0, 0); s.UnitLimit = 10; return s }(),
 	} {
 		if _, err := NewOnlineMatchRequest(bad, builder, matchTestRoom()); err == nil {

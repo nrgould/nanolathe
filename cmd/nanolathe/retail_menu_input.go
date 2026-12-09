@@ -160,9 +160,9 @@ func (g *gameShell) serviceMenuWidgets(p *ui.Panel, in *input.State) bool {
 		}
 		if slot, kind, ok := dynamicSlot(gad.Name); ok {
 			if kind == "Metal" {
-				g.setup.Players[slot].Metal = decreaseResource(g.setup.Players[slot].Metal)
+				g.setup.Players[slot].Metal = decreaseResource(g.setup.Players[slot].Metal, g.setupSeatRules().MaxStartingResources())
 			} else if kind == "Energy" {
-				g.setup.Players[slot].Energy = decreaseResource(g.setup.Players[slot].Energy)
+				g.setup.Players[slot].Energy = decreaseResource(g.setup.Players[slot].Energy, g.setupSeatRules().MaxStartingResources())
 			} else if kind == "Color" {
 				g.setup.Players[slot].Color = g.nextRetailPlayerColor(slot, -1)
 			}
@@ -527,9 +527,9 @@ func (g *gameShell) activateDynamicSkirmishGadget(name string) {
 	case "Allies":
 		p.AllyGroup = cycleInt(p.AllyGroup, 0, 5, 1)
 	case "Metal":
-		p.Metal = increaseResource(p.Metal)
+		p.Metal = increaseResource(p.Metal, g.setupSeatRules().MaxStartingResources())
 	case "Energy":
-		p.Energy = increaseResource(p.Energy)
+		p.Energy = increaseResource(p.Energy, g.setupSeatRules().MaxStartingResources())
 	case "Color":
 		p.Color = g.nextRetailPlayerColor(index, 1)
 	}

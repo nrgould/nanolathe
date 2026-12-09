@@ -235,7 +235,9 @@ and [Modern AI infector focus](docs/DESIGN_SESSIONS_AI_SAVE.md#modern-ai-infecto
 [chosen start positions](docs/DESIGN_SESSIONS_AI_SAVE.md#modern-chosen-start-positions),
 [extra start positions](docs/DESIGN_SESSIONS_AI_SAVE.md#modern-extra-start-positions) and
 [allied sight](docs/DESIGN_SESSIONS_AI_SAVE.md#modern-allied-sight) (user-authorized
-2026-10-18; Strict 3.1 keeps retail's placement, refusal and sight).
+2026-10-18; Strict 3.1 keeps retail's placement, refusal and sight), and
+[starting resources](docs/DESIGN_SESSIONS_AI_SAVE.md#modern-starting-resources)
+up to 50,000 (user-authorized 2026-12-09; Strict 3.1 keeps retail's 10,000).
 Retired from Modern by its traffic policy, and kept only as the pathfinding
 laboratory's baseline (`movement.OverlapRules`): re-route staggering, allied
 pass-through, jam release and pocket release. Do not restore them as parity

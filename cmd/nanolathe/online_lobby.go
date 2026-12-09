@@ -884,7 +884,7 @@ func (g *gameShell) refreshOnlineLobbySettings(host bool) {
 	p.SetHelp(alliedSightButton, alliedSightHelp(!set.separateSight))
 	p.SetActive(lobbyResources, !set.survival)
 	p.SetActive(lobbyResourcesLabel, !set.survival)
-	resources := onlineResourceSteps[onlineResourceStage(set.resources)]
+	resources := onlineResourceSteps[onlineResourceStage(onlineRoomResources(set))]
 	p.SetText(lobbyResources, strconv.Itoa(resources))
 	resourcesHelp := fmt.Sprintf("Every player starts with %d metal and %d energy.", resources, resources)
 	if host {
@@ -1145,7 +1145,7 @@ func (g *gameShell) activateOnlineLobbyGadget(name string) bool {
 		if set.survival {
 			return true
 		}
-		next := onlineResourceSteps[(onlineResourceStage(set.resources)+1)%len(onlineResourceSteps)]
+		next := onlineNextResources(set.resources, onlineSeatRules(set.rules).MaxStartingResources())
 		set.resources = 0
 		if next != session.SkirmishDefaultMetal {
 			set.resources = next
