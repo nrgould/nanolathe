@@ -3,6 +3,7 @@ package movement
 import (
 	"fmt"
 
+	"github.com/nanolathe-gg/nanolathe/internal/path"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/checkpoint"
 )
 
@@ -298,10 +299,24 @@ func writeMovementRepairLanding(e *checkpoint.Encoder, c *CheckpointContext, s *
 
 // arriveRow fields: bestAt, bestD, exchanges, fx, fz, member, nextCheck, node, place, sealedNext, sealedWait, seen, stood, stoodAt, stoodX, stoodZ, x, z.
 // DESIGN_MULTIPLAYER §16.3.5–§16.3.6; all values are read directly.
+// arriveBuildWordNames name the words of an arrival row's approach goal
+// (path.RetailGoalWords), zero past the goal's own.
+var arriveBuildWordNames = [5]string{"buildWord0", "buildWord1", "buildWord2", "buildWord3", "buildWord4"}
+
 func writeMovementArriveRow(e *checkpoint.Encoder, c *CheckpointContext, s *System, v *arriveRow, p string) {
 	m := movementCheckpointRecord{e, c, s, p}
 	m.u32("bestAt", v.bestAt)
 	m.i64("bestD", v.bestD)
+	kind, words, _ := path.RetailGoalWords(v.build)
+	var bw [5]uint32
+	copy(bw[:], words)
+	m.u32("build", kind)
+	m.i32("buildReach", v.buildReach)
+	for i, w := range bw {
+		m.u32(arriveBuildWordNames[i], w)
+	}
+	m.i32("buildX", v.buildX)
+	m.i32("buildZ", v.buildZ)
 	m.u8("exchanges", v.exchanges)
 	m.i32("fx", v.fx)
 	m.i32("fz", v.fz)

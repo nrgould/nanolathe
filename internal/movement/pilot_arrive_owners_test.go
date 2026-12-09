@@ -208,7 +208,7 @@ func TestArriveOwnersMatchUncached(t *testing.T) {
 					fx, fz := sys.footOf(u.Handle)
 					ax, az := rng.Int31n(side), rng.Int31n(side)
 					wx, wz, wok := refNearestFree(sys, st, u, ax, az, fx, fz, nil)
-					gx, gz, gok := ArrivePilot{}.nearestFree(sys, st, u, ax, az, fx, fz, nil)
+					gx, gz, gok := ArrivePilot{}.nearestFree(sys, st, u, ax, az, fx, fz, nil, nil)
 					if gx != wx || gz != wz || gok != wok {
 						t.Fatalf("seed %d pass %d op %d: nearestFree from (%d,%d) = (%d,%d,%v), want (%d,%d,%v)", seed, pass, op, ax, az, gx, gz, gok, wx, wz, wok)
 					}

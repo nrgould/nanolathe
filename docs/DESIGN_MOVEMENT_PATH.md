@@ -5305,6 +5305,80 @@ and `TestArriveSealedBackoffSettlesASealedGoalAsBefore`;
 `TestModernTrafficAnswer` pins the Modern cap and `TestStrictHasNoSealedBackoff`
 the Strict and unbound answers.
 
+##### Builders at a site
+
+**Nanolathe Modern policy (user-authorized 2026-12-08).** A builder
+approaching a site to build or assist is given a place of its own within its
+build reach of the site, so builders gather round it instead of queueing
+behind the first to arrive.
+
+**Strict 3.1 behavior.** An assist's approach goal is an annulus round the
+site, outer radius the builder's `builddistance` plus half the target's
+footprint and inner radius that half `[04 R-ORD-01 §5][05 R-WORK-01 §2]`;
+arriving in it starts the work with no further reach test. A mobile build's
+approach goal is the border of the product footprint grown by the builder's
+own, and standing on that border is the reach `[05 R-WORK-01 §13]`
+`[04 R-PATH-01 §12]`. Every builder makes for the ground in reach nearest
+it, and builders sent together press for the same cells.
+
+**Why.** Builders sent to one site took the same nearest cells in reach.
+The first stood on them to work and the rest stood behind it, out of reach,
+until their route found other ground.
+
+**Modern behavior.** With `ArrivePilot.Builders`, a `HelpBuild` or
+`MobileBuild` record in its approach phase on a grounded builder is visited
+once its approach goal is installed. Every 8 ticks:
+
+- A builder whose own footprint the approach goal admits keeps that ground,
+  and settles there if it held another place.
+- A builder within 10 cells of the reach that holds no place is given the
+  free footprint nearest it among those the approach goal admits, through the
+  same search and reservation as a plain move's place.
+- A builder whose place is taken by ground or a parked unit is given the free
+  admitted footprint nearest that place, up to six times per order.
+
+The place is installed as the controller's point goal with no arrival
+radius, through the same settle as a plain move; the order's own goal point,
+the site, is unchanged. Arriving at the place is arriving in reach, since the
+order's own approach goal admits it, so the order starts work as it would
+have. An order that installs its own approach goal again is adopted again.
+Repair, reclaim, capture and resurrect approaches keep their own goals: they
+were not measured.
+
+**Cost to the player.** A builder may walk a few cells round the site to a
+free place rather than stop at the first ground in reach.
+
+**Measured.** The path benchmark has no scene of builders crowding a site.
+Its crowd cases and `lifecycle/builder_work` and `lifecycle/factory_rally`
+under `modern` are unchanged against the change before it (1,688 of 18,328
+near goal both ways; `builder_work` 9 of 9 in 540 ± 104 ticks, though its
+final hash moves). In the 6kw battle scene the tick time, against the change
+before it in alternating runs at GOMAXPROCS 16, is a mean of 12.81 and
+13.71 ms against 13.49 and 13.49 ms. The share of ground movers stood 150
+ticks or more with a goal over ticks 600–1800 rose from 8.75% to 9.53%; the
+census counts a builder at work that still holds its approach goal, and
+whether that explains the rise is not settled.
+
+**Boundaries.** Only finished grounded builders in the approach phase of
+those two orders. A place is free under the plain-move rules and is also
+admitted by the order's approach goal. Nothing here changes the order's
+reach, its work or its failure handling: an approach that cannot be routed
+still ends as the order ends it.
+
+**Determinism and fingerprints.** The search is a fixed ring order over
+committed state; no random stream is drawn and no map is ranged. The row's
+approach goal is captured as its retail goal words with its site cell and
+reach. Strict 3.1, Community 3.9 and an unbound System answer no pilot.
+The 6kw scene's fingerprint moves from `partial-v1:e587368b0abe9f0d` to
+`partial-v1:5abb121c5b5925c3`, the same at GOMAXPROCS 1, 2 and 16, on two
+runs at 16 and on an amd64 build.
+
+**Verification.** `movement.TestArriveGivesABuilderAPlaceInReach` (a builder
+whose nearest ground in reach a parked friend holds is given the nearest
+free admitted footprint; without Builders the annulus stays; a builder
+already in reach keeps its ground), `TestMovementCheckpointArrivalPilotVector`
+and `TestModernTrafficAnswer`.
+
 #### Modern routes through friends
 
 **Nanolathe Modern policy.** A unit whose searches have found nothing for

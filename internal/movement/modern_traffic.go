@@ -73,7 +73,7 @@ var modernTraffic = Traffic{
 	// "Modern route claims" and "Modern arrival places".
 	Pilot: Pilots{
 		ClaimsPilot{Rank: true, Per: modernClaimAlong, Oncoming: modernClaimAgainst},
-		ArrivePilot{Places: true, Exchange: true, Stuck: modernSettleAfter, StuckParked: true, Sealed: modernSealedAfter, SealedMaxWait: modernSealedMaxWait},
+		ArrivePilot{Places: true, Exchange: true, Stuck: modernSettleAfter, StuckParked: true, Sealed: modernSealedAfter, SealedMaxWait: modernSealedMaxWait, Builders: true},
 	},
 }
 

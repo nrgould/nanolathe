@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/nanolathe-gg/nanolathe/internal/orders"
+	"github.com/nanolathe-gg/nanolathe/internal/path"
 	"github.com/nanolathe-gg/nanolathe/internal/pool"
 	"github.com/nanolathe-gg/nanolathe/internal/sim/numeric"
 	"github.com/nanolathe-gg/nanolathe/internal/units"
@@ -72,7 +73,27 @@ type ArrivePilot struct {
 	// moves on, when its order is given another place, and when its row is
 	// reset. Zero keeps a fixed arriveCheckEvery.
 	SealedMaxWait uint32
+	// Boxed lets a unit far from its place settle where it stands once no
+	// reading of Modern routes through friends finds it a route
+	// (System.throughExhausted): every way on is held by ground, structures,
+	// another player's units or friends that do not move, and pressing
+	// against them gains nothing.
+	Boxed bool
+	// Builders gives a builder approaching a build or assist site a place
+	// of its own among the footprints its order's approach goal counts as
+	// arrival: within its build reach of the site (visitBuilder).
+	Builders bool
 }
+
+// The orders whose approach Builders places: an assist's annulus within
+// build reach [04 R-ORD-01 §5][05 R-WORK-01 §2] and a mobile build's
+// rectangle border [05 R-WORK-01 §13]. Phase 1 is the approach of both.
+var (
+	arriveHelpBuild   = orders.Lookup("HelpBuild")
+	arriveMobileBuild = orders.Lookup("MobileBuild")
+)
+
+const arriveBuildApproach = 1
 
 const (
 	// arriveNear is how near its place, in world units, a unit must come
@@ -128,6 +149,13 @@ type arriveRow struct {
 	// ground not close its goal off, 0 being arriveCheckEvery. Both stay 0
 	// unless SealedMaxWait backs the question off.
 	sealedNext, sealedWait uint32
+	// build is the approach goal of the build or assist order whose place
+	// the row holds, nil for a plain move: the footprints it admits are in
+	// reach. buildX, buildZ is the site's cell and buildReach the reach in
+	// cells round it, which bound where a place is looked for.
+	build          path.Goal
+	buildX, buildZ int32
+	buildReach     int32
 }
 
 type arriveFresh struct {
@@ -415,6 +443,7 @@ func (ArrivePilot) adopt(s *System, st *arriveState, h pool.Handle, n *orders.No
 	row.nextCheck, row.exchanges = 0, 0
 	row.bestD, row.bestAt = -1, 0
 	row.stood, row.sealedNext, row.sealedWait = false, 0, 0
+	row.build, row.buildX, row.buildZ, row.buildReach = nil, 0, 0, 0
 	st.reserve(s, h, row.place.X, row.place.Z, row.fx, row.fz)
 	if st.ownersOn {
 		st.forgetOwners(s, row.place.X, row.place.Z, row.fx, row.fz)
@@ -456,7 +485,7 @@ func (p ArrivePilot) placeSingle(s *System, st *arriveState, h pool.Handle, n *o
 	if u != nil {
 		st.nextGen()
 		ax, az := goalCellForWorld(n.GoalX, fx), goalCellForWorld(n.GoalZ, fz)
-		if bx, bz, ok := p.nearestFree(s, st, u, ax, az, fx, fz, learned); ok && (bx != ax || bz != az) {
+		if bx, bz, ok := p.nearestFree(s, st, u, ax, az, fx, fz, learned, nil); ok && (bx != ax || bz != az) {
 			setGoal(n, bx, bz, fx, fz)
 		}
 	}
@@ -543,7 +572,7 @@ func (p ArrivePilot) placeBlock(s *System, st *arriveState, run []arriveFresh, l
 			}
 			ax := goalCellForWorld(numeric.Fixed(px<<16), m.fx)
 			az := goalCellForWorld(numeric.Fixed(pz<<16), m.fz)
-			if bx, bz, ok := p.nearestFree(s, st, m.u, ax, az, m.fx, m.fz, learned); ok {
+			if bx, bz, ok := p.nearestFree(s, st, m.u, ax, az, m.fx, m.fz, learned, nil); ok {
 				m.bx, m.bz, m.placed = bx, bz, true
 				st.claimRect(s, bx, bz, m.fx, m.fz)
 			}
@@ -627,13 +656,17 @@ func segmentsCross(p1x, p1z, p2x, p2z, q1x, q1z, q2x, q2z int64) bool {
 // to arriveSearchRadius cells. Free: the owner believes the ground passable,
 // no cell is claimed in the current generation or reserved by another live
 // order, and no parked unit outside the block being placed stands on it.
-func (p ArrivePilot) nearestFree(s *System, st *arriveState, u *units.Unit, ax, az, fx, fz int32, learned *LearnedTerrain) (int32, int32, bool) {
+// When admit is not nil the anchor must also be one it counts as arrival.
+func (p ArrivePilot) nearestFree(s *System, st *arriveState, u *units.Unit, ax, az, fx, fz int32, learned *LearnedTerrain, admit path.Goal) (int32, int32, bool) {
 	profile := s.ProfileFor(u.Handle)
 	layer := s.existingLayer(u.Handle)
 	mapping := s.slotMappingWord(u)
 	w, hgt := s.Terrain.CellW, s.Terrain.CellH
 	free := func(x0, z0 int32) bool {
 		if x0 < 0 || z0 < 0 || x0+fx > w || z0+fz > hgt {
+			return false
+		}
+		if admit != nil && !admit.StartSatisfied(path.Cell{X: x0, Z: z0}) {
 			return false
 		}
 		for z := z0; z < z0+fz; z++ {
@@ -700,9 +733,13 @@ func (p ArrivePilot) Visit(s *System, v *Visit) {
 		return
 	}
 	st := p.state(s)
+	if p.Builders && (v.Head.ID == arriveHelpBuild || v.Head.ID == arriveMobileBuild) {
+		p.visitBuilder(s, st, v)
+		return
+	}
 	u := v.Unit
 	row := st.row(u.Handle)
-	if row.node == nil || row.node != v.Head || v.Head.Phase == 0 {
+	if row.node == nil || row.node != v.Head || v.Head.Phase == 0 || row.build != nil {
 		return
 	}
 	const near = int64(arriveNear)
@@ -751,7 +788,7 @@ func (p ArrivePilot) Visit(s *System, v *Visit) {
 	case taken:
 		st.nextGen()
 		var ok bool
-		bx, bz, ok = p.nearestFree(s, st, u, row.place.X, row.place.Z, row.fx, row.fz, s.rules().LearnedTerrain(s))
+		bx, bz, ok = p.nearestFree(s, st, u, row.place.X, row.place.Z, row.fx, row.fz, s.rules().LearnedTerrain(s), nil)
 		if !ok || (bx == row.place.X && bz == row.place.Z) {
 			return
 		}
@@ -766,15 +803,112 @@ func (p ArrivePilot) Visit(s *System, v *Visit) {
 }
 
 // settle gives u's order the footprint anchored at (bx, bz) for its place.
+// A build or assist order keeps its own goal point, the site: its place is
+// installed as the controller's goal alone, with no arrival radius, and
+// arriving there is arriving within reach, since the order's own goal
+// admits the place.
 func (p ArrivePilot) settle(s *System, st *arriveState, u *units.Unit, n *orders.Node, row *arriveRow, bx, bz int32, tick uint32) {
-	setGoal(n, bx, bz, row.fx, row.fz)
-	radius, _ := orders.MoveGroundGoalRadius(n)
-	s.InstallPointGoal(orders.PointGoalRequest{Owner: u.Handle, Node: n, X: n.GoalX, Y: n.GoalY, Z: n.GoalZ, Radius: radius})
-	row.x, row.z, row.place = n.GoalX, n.GoalZ, Cell{X: bx, Z: bz}
+	if row.build != nil {
+		x := numeric.Fixed(int64(bx)<<20 + int64(row.fx)<<19)
+		z := numeric.Fixed(int64(bz)<<20 + int64(row.fz)<<19)
+		s.installGroundPayload(u.Handle, n, path.PointGoal(path.Cell{X: bx, Z: bz}, 0), x, z)
+		row.x, row.z = x, z
+	} else {
+		setGoal(n, bx, bz, row.fx, row.fz)
+		radius, _ := orders.MoveGroundGoalRadius(n)
+		s.InstallPointGoal(orders.PointGoalRequest{Owner: u.Handle, Node: n, X: n.GoalX, Y: n.GoalY, Z: n.GoalZ, Radius: radius})
+		row.x, row.z = n.GoalX, n.GoalZ
+	}
+	row.place = Cell{X: bx, Z: bz}
 	row.exchanges++
 	row.bestD, row.bestAt = -1, tick
 	row.sealedNext, row.sealedWait = 0, 0
 	st.reserve(s, u.Handle, bx, bz, row.fx, row.fz)
+}
+
+// visitBuilder places a builder approaching its site (Builders). The row
+// adopts the order once its approach goal is installed. Every
+// arriveCheckEvery ticks: a builder standing where the approach goal admits
+// it keeps that ground, settling there if it held another place; one within
+// arriveSearchRadius cells of the reach and holding no place is given the
+// free admitted footprint nearest it; one whose place is taken by ground or
+// a parked unit is given the free admitted footprint nearest that place, up
+// to arriveMaxExchanges times. An order that installs its own goal again is
+// adopted again.
+func (p ArrivePilot) visitBuilder(s *System, st *arriveState, v *Visit) {
+	u, head := v.Unit, v.Head
+	if head.Phase != arriveBuildApproach || v.Coll == nil || u == nil {
+		return
+	}
+	mg := handleRow(s.moveGoals, u.Handle)
+	if mg == nil || mg.order != head || mg.goal == nil {
+		return
+	}
+	row := st.row(u.Handle)
+	if row.node != head || row.build == nil || (row.exchanges > 0 && (mg.x != row.x || mg.z != row.z)) {
+		if !p.adoptBuild(s, st, u.Handle, head, mg) {
+			return
+		}
+		row.nextCheck = v.Tick
+	}
+	if v.Tick < row.nextCheck {
+		return
+	}
+	row.nextCheck = v.Tick + arriveCheckEvery
+	at := v.Coll.CachedAnchor
+	if row.build.StartSatisfied(path.Cell{X: at.X, Z: at.Z}) {
+		if row.exchanges > 0 && at != row.place {
+			p.settle(s, st, u, head, row, at.X, at.Z, v.Tick)
+		}
+		return
+	}
+	if row.exchanges >= arriveMaxExchanges {
+		return
+	}
+	from := at
+	if row.exchanges > 0 {
+		occ, static, held := s.footprintHeld(int(u.Handle), v.Profile, row.place, int16(row.fx), int16(row.fz))
+		if !held || !(static || st.parked(s, occ)) {
+			return
+		}
+		from = row.place
+	} else if max(absInt32(at.X-row.buildX), absInt32(at.Z-row.buildZ)) > row.buildReach+arriveSearchRadius {
+		return
+	}
+	st.nextGen()
+	bx, bz, ok := p.nearestFree(s, st, u, from.X, from.Z, row.fx, row.fz, s.rules().LearnedTerrain(s), row.build)
+	if !ok || (row.exchanges > 0 && bx == row.place.X && bz == row.place.Z) {
+		return
+	}
+	p.settle(s, st, u, head, row, bx, bz, v.Tick)
+}
+
+// adoptBuild makes the order's installed approach goal the row's reach: an
+// annulus centred on the site or a rectangle round its footprint
+// (path.RetailGoalWords kinds 5 and 6). It reserves nothing until a place
+// is given.
+func (ArrivePilot) adoptBuild(s *System, st *arriveState, h pool.Handle, n *orders.Node, mg *moveGoal) bool {
+	kind, w, _ := path.RetailGoalWords(mg.goal)
+	row := st.row(h)
+	switch kind {
+	case 5:
+		// The outer radius is in world units; a cell is 16.
+		row.buildX, row.buildZ = int32(int16(w[0])), int32(int16(w[0]>>16))
+		row.buildReach = int32(w[2])/16 + 1
+	case 6:
+		minX, maxX, minZ, maxZ := int32(w[0]), int32(w[1]), int32(w[2]), int32(w[3])
+		row.buildX, row.buildZ = (minX+maxX)/2, (minZ+maxZ)/2
+		row.buildReach = max(maxX-minX, maxZ-minZ)/2 + 1
+	default:
+		return false
+	}
+	row.seen, row.node, row.build = n, n, mg.goal
+	row.x, row.z = mg.x, mg.z
+	row.fx, row.fz = s.footOf(h)
+	row.place = Cell{X: -1 << 20, Z: -1 << 20}
+	row.exchanges, row.bestD, row.bestAt = 0, -1, 0
+	row.stood, row.sealedNext, row.sealedWait = false, 0, 0
+	return true
 }
 
 // sealedOff reports whether the ground closes the goal of u's order off from

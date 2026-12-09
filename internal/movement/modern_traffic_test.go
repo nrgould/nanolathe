@@ -28,7 +28,7 @@ func TestModernTrafficAnswer(t *testing.T) {
 		Standoff: 30,
 		Pilot: Pilots{
 			ClaimsPilot{Rank: true, Per: 4, Oncoming: 24},
-			ArrivePilot{Places: true, Exchange: true, Stuck: 20, StuckParked: true, Sealed: 150, SealedMaxWait: 256},
+			ArrivePilot{Places: true, Exchange: true, Stuck: 20, StuckParked: true, Sealed: 150, SealedMaxWait: 256, Builders: true},
 		},
 	}
 	if got := (&ModernRules{}).Traffic(nil); got != want {

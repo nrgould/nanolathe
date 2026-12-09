@@ -621,3 +621,46 @@ func TestArriveSealedBackoffSettlesASealedGoalAsBefore(t *testing.T) {
 		t.Fatalf("settled at %d with the back-off, %d without", after, before)
 	}
 }
+func TestArriveGivesABuilderAPlaceInReach(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		builders bool
+		from     int32
+		wantX    int32
+	}{
+		{"Builders", true, 2, 10},
+		{"no Builders", false, 2, 12},
+		{"already in reach", true, 14, 12},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pilot := ArrivePilot{Places: true, Exchange: true, Builders: tc.builders}
+			// The friend at (9, 10) is parked on the ground in reach nearest
+			// the builder.
+			sys, w, hs, _ := arriveFixture(t, pilot, [][2]int32{{tc.from, 10}, {9, 10}})
+			h := hs[0]
+			id := orders.Lookup("HelpBuild")
+			siteX, siteZ := world.CellToWorld(12)+8<<16, world.CellToWorld(10)+8<<16
+			node := orders.NewMoveNode(id, siteX, siteZ, 5, h, false)
+			q := orders.QueueOfUnit(w.Unit(h))
+			q.Push(id, node)
+			n := q.Head()
+			n.Phase = 1
+			// Reach three cells round the site, the inner band one cell.
+			if !sys.InstallAnnulusGoal(orders.AnnulusGoalRequest{Owner: h, Node: n, X: siteX, Z: siteZ, OuterRadius: 48, InnerRadius: 16}) {
+				t.Fatal("the annulus did not install")
+			}
+			sys.BeginTick(6)
+			u := w.Unit(h)
+			for tick := uint32(6); tick < 30; tick++ {
+				pilot.Visit(sys, &Visit{Unit: u, Coll: handleRow(sys.Collisions, h), Profile: sys.ProfileFor(h), Head: n, Tick: tick})
+			}
+			x, z, ok := sys.MoveGoalFor(h, n)
+			if !ok || world.WorldToCell(x) != tc.wantX || world.WorldToCell(z) != 10 {
+				t.Fatalf("goal cell (%d,%d) ok=%v, want (%d,10)", world.WorldToCell(x), world.WorldToCell(z), ok, tc.wantX)
+			}
+			if world.WorldToCell(n.GoalX) != 12 {
+				t.Fatalf("the order's own goal moved to cell %d", world.WorldToCell(n.GoalX))
+			}
+		})
+	}
+}
