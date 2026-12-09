@@ -58,6 +58,10 @@ type Traffic struct {
 	// for a moment, and that mends itself.
 	Through      uint8
 	ThroughAfter uint32
+	// Standoff, when positive, is how long, in ticks, two friendly movers
+	// must each have had their steps refused by the other before one of them
+	// gives way (standoff.go): Modern standoffs.
+	Standoff uint32
 	// LegsThroughMovers lets the kernel's pass over a finished route read
 	// friendly movers as absent: a straight leg may cross ground a friend
 	// on its own way stands on, which the search's route may not.

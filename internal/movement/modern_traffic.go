@@ -40,6 +40,9 @@ const (
 	// from the near check's 8 each time it does not ("Modern arrival
 	// places").
 	modernSealedMaxWait = 256
+	// modernStandoffAfter is how long, in ticks, two friendly movers refuse
+	// each other's steps before one gives way ("Modern standoffs").
+	modernStandoffAfter = 30
 )
 
 // modernTraffic is Modern's answer, built once: the pilots are values
@@ -64,6 +67,9 @@ var modernTraffic = Traffic{
 	// then every friend.
 	Through:      2,
 	ThroughAfter: modernThroughAfter,
+	// "Modern standoffs": one of two friends that refuse each other gives
+	// way.
+	Standoff: modernStandoffAfter,
 	// "Modern route claims" and "Modern arrival places".
 	Pilot: Pilots{
 		ClaimsPilot{Rank: true, Per: modernClaimAlong, Oncoming: modernClaimAgainst},

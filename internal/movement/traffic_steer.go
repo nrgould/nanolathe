@@ -162,6 +162,9 @@ func headingApart(a, b uint16) uint16 {
 // follower should want instead of desired, and whether it should brake
 // because what is directly ahead along its present heading is held.
 func (s *System) steerAround(u *units.Unit, coll *CollisionState, profile Profile, route *Route, desired uint16, tick uint32, tr Traffic) (uint16, bool) {
+	// Modern standoffs: count the refusal the last commit read, and settle a
+	// pair of friends that have refused each other long enough (standoff.go).
+	s.noteStandoff(u, coll, tick, tr)
 	heading, brake := s.steerRound(u, coll, profile, route, desired, tick, tr)
 	st := handleRow(s.traffic, u.Handle)
 	steering := heading != desired
@@ -331,6 +334,15 @@ func (s *System) steerRoundIn(m *steerMemo, u *units.Unit, coll *CollisionState,
 			if other, ok := s.friendlyMover(u, now.occ); ok && makingWay(other) && headingApart(coll.Heading, other.Heading) < jamReleaseQueueTurn {
 				brake = false
 			}
+		}
+	}
+	if !found && !ahead.static && tr.Standoff > 0 {
+		// Modern standoffs: no way round, and what stands ahead is the
+		// partner this unit gives way to. It wants a heading off the line
+		// between them, free for a shorter look than a way round needs
+		// (docs/DESIGN_MOVEMENT_PATH.md "Modern standoffs").
+		if h, ok := s.standoffGiveWay(m, u, coll, profile, ahead.occ, tick); ok {
+			return h, brake
 		}
 	}
 	if bestSide == 0 || !found && tr.ClearOnly {

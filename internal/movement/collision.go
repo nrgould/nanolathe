@@ -1677,6 +1677,13 @@ type CollisionState struct {
 	// binding is installed [04 R-COLL-01 §4][04 R-AIR-01 §5].
 	airSector *airSector
 	airOffMap bool
+
+	// standoff is Nanolathe Modern policy, not a retail word: the friend
+	// whose refusals of this mover's steps it is counting, and the give-way
+	// it is part of (standoff.go; docs/DESIGN_MOVEMENT_PATH.md "Modern
+	// standoffs"). It lives on the collision record so that ForgetUnit drops
+	// it with the mover; Strict 3.1 and Community 3.9 never write it.
+	standoff standoffState
 }
 
 // SetHalfBias overrides the packed half-cell bias [04 §8.2] C23. If not set,

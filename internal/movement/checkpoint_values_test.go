@@ -165,3 +165,23 @@ func TestMovementCheckpointPayloadVectors(t *testing.T) {
 		t.Fatalf("payloads\ngot  %x\nwant %x", got, want)
 	}
 }
+
+// Modern standoffs: a mover's standoff bookkeeping is canonical movement
+// state, written as the last sub-record of its collision record, and a change
+// to any of its words is visible (DESIGN_MULTIPLAYER §16.3.5).
+func TestMovementCheckpointStandoffVector(t *testing.T) {
+	c := movementCheckpointContext()
+	s := &System{}
+	v := standoffState{by: 1, since: 2, seen: 3, with: 4, until: 5, side: -1}
+	got := movementCheckpointWrite(t, func(e *checkpoint.Encoder) { writeMovementStandoff(e, c, s, &v, "standoff") })
+	want := movementCheckpointVector(t, uint16(1), uint32(3), int8(-1), uint32(2), uint32(5), uint16(4))
+	if !bytes.Equal(got, want) {
+		t.Fatalf("standoff %x != %x", got, want)
+	}
+	base := &System{Collisions: []*CollisionState{{}}}
+	a := movementCheckpointBytes(t, base)
+	base.Collisions[0].standoff.until = 9
+	if b := movementCheckpointBytes(t, base); bytes.Equal(a, b) {
+		t.Fatal("a standoff change was invisible")
+	}
+}

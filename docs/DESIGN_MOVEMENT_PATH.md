@@ -4351,11 +4351,12 @@ baseline, `movement.OverlapRules`, so that what Modern was can be measured
 beside what it is ([PATHFINDING_LAB](PATHFINDING_LAB.md)). No reserved rule
 set answers them and the game links no rule set that does.
 
-The policy has seven parts, each with its own section below:
+The policy has eight parts, each with its own section below:
 
 | Part | What it changes | Where |
 |---|---|---|
 | [Steering](#modern-steering) | the heading a mover wants | `traffic_steer.go` |
+| [Standoffs](#modern-standoffs) | which of two friends refusing each other gives way | `standoff.go` |
 | [Route smoothing](#modern-route-smoothing) | which points a finished route publishes | `path.SmoothKernel` |
 | [Search weight](#modern-search-weight) | how greedy a route search is | `System.searchUnder` |
 | [Prompt re-routing](#modern-prompt-re-routing) | when a follower may ask again | `ModernRules.RepathDelay` |
@@ -4655,6 +4656,137 @@ or whose last step was refused), `TestWaypointPassingStopsAfterARuleSwitch`
 consuming a corner; switching back to Modern resumes it without RNG draws),
 `TestRefusedMoverKeepsItsWayRound`, and the
 contract tests above.
+
+#### Modern standoffs
+
+**Nanolathe Modern policy (user-authorized 2026-12-08).** Two friendly ground
+movers that have refused each other's steps for a second stop pressing
+against each other: one of the pair gives way.
+
+**Strict 3.1 behavior.** Nothing yields, sidesteps or pushes
+`[04 R-COLL-01 §7]`. Two movers each of whose proposals the other's footprint
+refuses halve their speed, clamp and propose the same step again
+`[04 R-COLL-01 §1]` `[04 R-COLL-01 §2]` until a repath or an order changes
+one of them. `StrictRules.Traffic` answers `Standoff` zero; Community inherits
+it and an unbound `System` answers the same. Under them nothing here is read
+or written.
+
+**Why.** In an instrumented replay of a recorded three-player match about a
+quarter of live ground movers stood stuck at any moment. Following each unit
+refused by a stuck friend to the head of its chain, 96% of the loops found
+were two units refusing each other, and those pairs with the queues behind
+them were 22.6% of stuck unit-ticks. [Steering](#modern-steering) does not
+part them: in a crowd no heading within a quarter turn is free for its
+three-cell look, so each keeps the heading it wants and the commit refuses it.
+
+**Modern behavior.** `ModernRules.Traffic` answers `Standoff` 30
+(`standoff.go`):
+
+1. *Count.* At the start of each steering visit a grounded mover whose last
+   step a friendly mover refused (`System.friendlyMover`; the blocked bit and
+   the refusing unit the commit leaves `[04 R-COLL-01 §1]`) counts how long
+   that one friend has gone on refusing it. A visit with no refusal leaves the
+   count; four ticks without one, or a refusal by another unit, starts it
+   again.
+2. *Settle.* When the mover's count and the count of the friend refusing it
+   name each other and both have run thirty ticks, the first of the two
+   visited settles the pair and writes the result on both records, so the
+   two never disagree. The one farther from its movement goal gives way, and
+   of two as far the higher handle: its detour is the smaller part of its
+   trip, and the nearer one, once by, finishes and leaves the stream. A member
+   in the last 64 world units of its route, which the arrival rules own, or
+   with no heading to give way along, does not give way; the other does if it
+   can, and when neither can, neither does until the hold-off ends.
+3. *Give way.* On a visit on which steering finds no way round and the
+   partner is what stands ahead, the yielder wants a heading off the line
+   between the two: a quarter turn across it on the side of the partner's
+   heading the yielder stands on (its left when the yielder stands dead
+   ahead, so the partner keeps right), then one and two sixteenths of a circle
+   on toward the partner's heading and back toward its flank, then the same
+   on the other side. The first along which its footprint could stand for two
+   cells of travel is wanted, which is less than the three-cell look a way
+   round needs. A visit on which steering finds a way round steers as always.
+4. *Hold-off.* For 90 ticks from the settling the pair forms no new standoff,
+   so the roles cannot flip, and the yielder gives way again whenever its
+   partner boxes it in. A yielder that has stepped aside is not drawn back
+   into its partner's front while the partner is passing: when its way to its
+   waypoint meets the partner and steering has no way round, it gives way
+   again instead of pressing. After the hold-off a pair still refusing each
+   other is counted and settled anew.
+
+The yielder's route is left alone. Once the partner has gone by, the route
+it was following is free.
+
+**How it differs from what was left out.** [Jam release](#modern-jam-release)
+let a held unit's commit read friends as free, so the two overlapped and
+passed through each other; here the commit is untouched and the two never
+share a cell, and only one of them turns aside, into ground its footprint can
+stand on. The idle-friend stand-aside measured and dropped by the pathfinding
+laboratory ([PATHFINDING_LAB](PATHFINDING_LAB.md)) asked a friend at rest to
+move for a unit that predicted a conflict; here both members are movers with
+orders, the conflict has been observed for a second on both sides, and
+nobody is slowed or held.
+
+**Cost to the player.** A unit giving way turns up to a quarter turn and
+more away from its way for a moment, and a pair that still meets after the
+hold-off gives way again.
+**Measured.** In the displayless 4,000-unit scene (three computer armies of
+2,200, Modern, seed 7), the share of goal-holding ground movers stood 150 or
+more ticks fell from 3.57% to 2.48% over ticks 600–1,800 (107 to 74 units at
+a time). Tick time did not rise: four alternating pairs at GOMAXPROCS 16 on a
+shared host measured 12.97, 20.46, 16.65, 13.07 ms before against 18.53,
+12.83, 11.53, 11.71 ms after. In the path benchmark's crowding scenes the pair
+is settled often but rarely gives way, because in a lane neither member has
+two cells free across the line: `traffic/passing_bays` settled 36 pairs and
+gave way in none, so it is unchanged (no arrivals either way). Across 38 case
+sizes of sixteen ground crowding scenes arrivals rose from 545 to 553 of
+1,001; the scenes that
+changed were `avoid/choke_wide_friendly` (16 units 4 to 14, 64 units 12 to
+14), `traffic/choke_two_opposing` 64 (9 to 15), `traffic/choke_wide` 64 (13 to
+18), and the other way `avoid/choke_two_friendly` 64 (11 to 1),
+`avoid/headon_friendly` 64 (58 to 55), `avoid/mixed_headon_friendly` (14 to
+13) and `traffic/choke_two_opposing` 16 (16 to 15). Those saturated scenes
+change through a few early give-ways (six yields in `choke_two_friendly`), so
+their outcome moves both ways.
+
+**Boundaries.** Grounded movers with an order and a waypoint, as steering.
+Only a pair of friendly movers (one owner or mutually allied owners) is
+counted; ground, structures, parked friends and other players' units are
+never a partner. Nothing moves a unit, stamps occupancy or reads a friend as
+absent; the commit refuses a held cell as always. Chains are not searched:
+the units queued behind a pair clear when it does.
+
+**State.** Each mover's count (the friend, since when and when last seen)
+and its pair (the partner, the hold-off's end and, for the yielder, the side)
+live in a sub-record of its collision record, which `ForgetUnit` drops with
+it. The sub-record is canonical movement state
+([DESIGN_MULTIPLAYER §16.3.5](DESIGN_MULTIPLAYER.md)). It is not saved, as no
+Modern transient state is: a load starts every mover with none.
+
+**Determinism and fingerprints.** Integer arithmetic on committed state, read
+and written in the units' own visits in sweep order. A settling writes both
+records; the partner reads its record at its own visit, earlier or later in
+the same sweep order on every host. No map is ranged and neither random
+stream is drawn. Strict 3.1 and Community 3.9 fingerprints do not move.
+The Modern 5,000-unit and 4,000-unit benchmark scenes move from
+`partial-v1:1c2e75dfec70e7ac` to `partial-v1:fe8b4a2f6e022b2b` and from
+`partial-v1:3713849f1a70fa9a` to `partial-v1:dea03aed1326fcc5`; each is the same
+at GOMAXPROCS 1, 2 and 16, repeated, and in an amd64 build. Every Strict 3.1 and
+Community 3.9 lock holds; `TestModernFingerprintIsLocked` moves at the
+Ashap plateau's long run (which no longer ends at tick 49,200) and at the
+benchmark scene's warm and final steps, while its 6,000-tick Ashap value
+holds.
+
+**Verification.** `movement.TestModernStandoffOneGivesWayAndStrictStaysPut`
+(two friends meet head-on in a lane beside a bay too shallow to go round by:
+under Modern the one farther from its goal gives way into the bay, the pair
+is settled once, both reach their goals and no tick finds them in one cell;
+Modern without this part, Strict 3.1, Community 3.9 and an unbound `System`
+stay pressed and write no standoff state; nothing draws from either stream),
+`TestStandoffYielderRule`, `TestStandoffAnswers` (Strict, Community, an
+unbound `System` and the laboratory's baseline answer zero without
+allocating), `TestMovementCheckpointStandoffVector` and
+`TestModernTrafficAnswer`.
 
 #### Modern route smoothing
 
