@@ -224,8 +224,12 @@ func All() []Set {
 	next("next-v3-eager-to", to(third(150, 2, 150)))
 	next("next-v3-to", to(calm(third(150, 2, 150))))
 	// Measured with the flat fifteen; it now answers Modern's throttle, which
-	// added held followers after the adoption.
-	add(Adopted, rules{traffic: adopted, repath: 15, modernRepath: true}, smooth)
+	// added held followers after the adoption, and Modern's sealed-question
+	// back-off, adopted 2026-12-08 ("Modern arrival places").
+	modern := with(adopted, func(t *movement.Traffic) {
+		t.Pilot = movement.Pilots{claims, movement.ArrivePilot{Places: true, Exchange: true, Stuck: 20, StuckParked: true, Sealed: 150, SealedMaxWait: 256}}
+	})
+	add(Adopted, rules{traffic: modern, repath: 15, modernRepath: true}, smooth)
 
 	// A jam release as the last resort, which was measured and left out.
 	add("next-all-last150", rules{traffic: all, repath: 15, last: 150}, smooth)
