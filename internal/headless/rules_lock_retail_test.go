@@ -296,6 +296,19 @@ import (
 // shots it needs and, for unguided weapons, by how far it moves during the
 // shot's flight, so the benchmark's armies pick other targets. Both ashap
 // locks and every Strict and Community lock hold.
+//
+// The 2026-12-08 movement policies (DESIGN_MOVEMENT_PATH "Modern rounds
+// beside publication", "Modern standoffs", "Modern quiet refusal" and, in
+// "Modern arrival places", the sealed-question back-off and builders at a
+// site) move both Modern ashap locks and the benchmark warm and final locks:
+// the path round runs beside publication on every sub-tick, two friends that
+// refuse each other for thirty ticks have one give way, a unit the same unit
+// keeps refusing backs its searches off to sixty ticks and keeps its
+// unchanged goal, a unit asking whether ground seals its place asks less
+// often, and a builder takes a place of its own in reach of its site. The
+// ashap battle now runs to tick 54000. The benchmark initial composition and
+// every Strict and Community lock hold: those sets answer none of these.
+// Every Modern value is the same with GOMAXPROCS 1, 2 and 12.
 const (
 	lockAshapMap                   = "ashap plateau"
 	lockAshapSeed           uint32 = 7
@@ -303,13 +316,13 @@ const (
 	lockDifficulty                 = 1
 	lockAshapStrict6000            = "partial-v1:1fc360913f7d32fb"
 	lockAshapCommunity6000         = "partial-v1:25ebe70b68b04a1a"
-	lockAshapModern6000            = "partial-v1:b574c1e0b3361b82"
+	lockAshapModern6000            = "partial-v1:e32de078bd79fc38"
 	lockAshapStrict54000           = "partial-v1:90887a3fc87a6486"
 	lockAshapCommunity54000        = "partial-v1:01080593bac20f0c"
-	lockAshapModern54000           = "partial-v1:bf5ea55514907978"
+	lockAshapModern54000           = "partial-v1:c04c75416092b3e6"
 	lockAshapStrictEnd      uint32 = 54000
 	lockAshapCommunityEnd   uint32 = 54000
-	lockAshapModernEnd      uint32 = 49200
+	lockAshapModernEnd      uint32 = 54000
 
 	lockBenchSeed             uint32 = 7
 	lockBenchWarmupTicks             = 600
@@ -319,10 +332,10 @@ const (
 	lockBenchModernInitial           = "partial-v1:55165c066f8b6eaa"
 	lockBenchStrictWarm              = "partial-v1:92288be0462952a2"
 	lockBenchCommunityWarm           = "partial-v1:9ca4bb1bae72a0e7"
-	lockBenchModernWarm              = "partial-v1:5b1d586153eefa5f"
+	lockBenchModernWarm              = "partial-v1:7b47e02cfda0a047"
 	lockBenchStrictFinal             = "partial-v1:4a9bfa48817da57c"
 	lockBenchCommunityFinal          = "partial-v1:a97cef8ec7ca358d"
-	lockBenchModernFinal             = "partial-v1:3c81c593a0d3b283"
+	lockBenchModernFinal             = "partial-v1:c9ceebc3c0b84f12"
 )
 
 // The expanded retail audit corrects active-search budget continuation
