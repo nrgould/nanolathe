@@ -43,6 +43,10 @@ const (
 	// modernStandoffAfter is how long, in ticks, two friendly movers refuse
 	// each other's steps before one gives way ("Modern standoffs").
 	modernStandoffAfter = 30
+	// modernQuietCap is the longest wait, in ticks, between the route
+	// searches of a ground mover the same unit keeps refusing ("Modern quiet
+	// refusal"): retail's own throttle period.
+	modernQuietCap = retailRepathDelay
 )
 
 // modernTraffic is Modern's answer, built once: the pilots are values
@@ -70,6 +74,8 @@ var modernTraffic = Traffic{
 	// "Modern standoffs": one of two friends that refuse each other gives
 	// way.
 	Standoff: modernStandoffAfter,
+	// "Modern quiet refusal".
+	Quiet: modernQuietCap,
 	// "Modern route claims" and "Modern arrival places".
 	Pilot: Pilots{
 		ClaimsPilot{Rank: true, Per: modernClaimAlong, Oncoming: modernClaimAgainst},
